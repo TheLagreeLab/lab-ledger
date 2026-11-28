@@ -803,7 +803,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.6';
+  const APP_VERSION = '1.7';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -1314,23 +1314,27 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return live(state.bank).filter((x) => x.amount > 0 && x.date >= addDays(t.from, -31) && (!until || x.date <= until) && rx.test(x.party + ' ' + x.text));
   }
   // rent due per month: due on the 1st, the first month pro rata from the start day
+  // ... and if the rent ended, nothing after the end date (the last month pro rata)
   function tenantDue(t, m) {
     const fm = mk(t.from); if (m < fm) return 0;
-    if (m === fm) { const d = +t.from.slice(8, 10), n = daysIn(m); return Math.round(t.monthly * (n - d + 1) / n); }
-    return t.monthly;
+    const em = t.endDate ? mk(t.endDate) : null; if (em && m > em) return 0;
+    const n = daysIn(m), d0 = m === fm ? +t.from.slice(8, 10) : 1, d1 = em && m === em ? +t.endDate.slice(8, 10) : n;
+    return d0 === 1 && d1 === n ? t.monthly : Math.round(t.monthly * Math.max(0, d1 - d0 + 1) / n);
   }
   function tenantStatus(state, t, today) {
     if (!t.from || !t.monthly) return { owed: 0, due: 0, received: 0, months: [] };
-    const months = monthRange(mk(t.from), mk(today));
+    const months = monthRange(mk(t.from), t.endDate && t.endDate < today ? mk(t.endDate) : mk(today));
     const due = months.reduce((a, m) => a + tenantDue(t, m), 0);
     const rec = tenantReceived(state, t, today); const received = rec.reduce((a, x) => a + x.amount, 0);
-    return { due, received, owed: Math.max(0, due - received), months, payments: rec };
+    const unpaid = Math.max(0, due - received);
+    // written off: the rent is not expected any more, so nothing is "owed" in Open money or the forecast
+    return { due, received, unpaid, owed: t.writtenOff ? 0 : unpaid, ended: !!(t.endDate && t.endDate < today), months, payments: rec };
   }
   // expected payments: regular rent from payFrom, plus the back rent as agreed
   function tenantSchedule(state, t, agg) {
-    if (!t.from || !t.monthly || !t.payFrom) return [];
+    if (!t.from || !t.monthly || !t.payFrom || t.writtenOff) return [];
     const out = []; const pm = mk(t.payFrom);
-    for (let i = 0; i < 6; i++) { const m = addMonths(pm, i); out.push([m + '-01' > t.payFrom ? m + '-01' : t.payFrom, tenantDue(t, m)]); }
+    for (let i = 0; i < 6; i++) { const m = addMonths(pm, i); const v = tenantDue(t, m); if (v) out.push([m + '-01' > t.payFrom ? m + '-01' : t.payFrom, v]); }
     const backDue = monthRange(mk(t.from), addMonths(pm, -1)).reduce((a, m) => a + tenantDue(t, m), 0);
     const back = Math.max(0, backDue - tenantReceived(state, t).reduce((a, x) => a + x.amount, 0));
     const n = Math.max(1, +t.backMonths || 1), start = t.backFrom || t.payFrom;
@@ -1643,6 +1647,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     if (p.logo) st.logo = p.logo;
     for (const rx of p.dropEvents || []) { const r = new RegExp(rx, 'i'); for (const e of live(state.events)) if (e.kind !== 'rental' && !/^e-/.test(e.id) && r.test(e.title) && !(e.budget && e.budget.price)) { e.deleted = true; e.updatedAt = now(); } }
     for (const t of p.tenants || []) if (!state.tenants[t.id]) state.tenants[t.id] = Object.assign({ updatedAt: now() }, t);
+    for (const u of p.tenantsSet || []) { const t = state.tenants[u.id] || (state.tenants[u.id] = { id: u.id }); Object.assign(t, u.set, { deleted: false, updatedAt: now() }); }
     for (const b of p.bills || []) if (!state.bills[b.id]) state.bills[b.id] = Object.assign({ updatedAt: now(), created: new Date().toISOString().slice(0, 10) }, b);
     for (const t of p.classTypes || []) { const ex = (st.classTypes || []).find((x) => norm(x.name) === norm(t.name)); if (!ex) st.classTypes = [...(st.classTypes || []), t]; }
     for (const s2 of p.slotRooms || []) for (const sl of st.slots || []) if (norm(sl.title) === norm(s2.title)) sl.room = s2.room;
@@ -2788,7 +2793,7 @@ function createAvailabilityForm() {
       <div class="grid2 inner">
         <div><h3>We owe · ${eur(sumOwe)}</h3>${owe.map(row).join('') || '<p class="muted small">No open invoices.</p>'}</div>
         <div><h3>Owed to us · ${eur(sumIn)}</h3>
-          ${tenants.map(({ x, st }) => `<button class="omrow" data-act="editTenant" data-id="${x.id}"><span><b>${esc(x.name)} · rent</b><br><span class="small muted">${eur(x.monthly)} a month since ${dmy(x.from)} · received ${eur(st.received)}${x.payFrom ? ` · pays from ${dmy(x.payFrom)}` : ' · <span class="warnc">no payment date agreed yet (not in forecast)</span>'}</span></span><span class="b warnc">${eur(st.owed)}</span></button>`).join('')}
+          ${tenants.map(({ x, st }) => `<button class="omrow" data-act="editTenant" data-id="${x.id}"><span><b>${esc(x.name)} · rent</b><br><span class="small muted">${eur(x.monthly)} a month since ${dmy(x.from)}${x.endDate ? ` until ${dmy(x.endDate)}` : ''} · received ${eur(st.received)}${x.payFrom ? ` · pays from ${dmy(x.payFrom)}` : ' · <span class="warnc">no payment date agreed (not in forecast)</span>'}</span></span><span class="b warnc">${eur(st.owed)}</span></button>`).join('')}
           ${inBills.map(row).join('')}${!tenants.length && !inBills.length ? '<p class="muted small">Nothing open.</p>' : ''}</div>
       </div>
       ${paid.length ? `<details class="mt"><summary class="small muted">Paid recently (${paid.length})</summary>${paid.map((b) => `<button class="omrow dim" data-act="editBill" data-id="${b.id}"><span>${esc(b.party)}<br><span class="small okc">✓ ${b.dir === 'in' ? 'received' : 'paid'} ${dmy(b.paidOn)}</span></span><span>${eur(b.amount)}</span></button>`).join('')}</details>` : ''}
@@ -2821,9 +2826,11 @@ function createAvailabilityForm() {
         <label><input type="radio" name="tnBack" value="split"${x.backPlan === 'split' ? ' checked' : ''}> In <input class="in num" id="tnBackMonths" inputmode="numeric" value="${x.backMonths || 3}" style="width:56px"> monthly instalments</label>
         <label><input type="radio" name="tnBack" value="none"${x.backPlan === 'none' ? ' checked' : ''}> Not agreed yet (not in forecast)</label>
         <label class="fld">First back-rent payment on<input class="in" type="date" id="tnBackFrom" value="${x.backFrom || ''}"></label></fieldset>
+      <div class="row gap"><label class="fld grow">Rent ends on<input class="in" type="date" id="tnEnd" value="${x.endDate || ''}"><span class="muted small">Last day they rent. Empty = still renting.</span></label></div>
+      <label class="chk"><input type="checkbox" id="tnOff"${x.writtenOff ? ' checked' : ''}> They won't pay the open rent (written off)</label>
       <label class="fld">Name on their bank transfers<input class="in" id="tnMatch" value="${esc(x.match || '')}" placeholder="as it appears in the bank"><span class="muted small">Payments with this name count as rent received.</span></label>
       <label class="fld">Notes<textarea class="in" id="tnNotes" rows="2">${esc(x.notes || '')}</textarea></label>
-      ${st ? `<p class="small">Due so far ${eur(st.due)} · received ${eur(st.received)} · <b class="${st.owed ? 'warnc' : 'okc'}">owed ${eur(st.owed)}</b></p>` : ''}
+      ${st ? `<p class="small">Due ${x.endDate ? 'in total' : 'so far'} ${eur(st.due)} · received ${eur(st.received)} · ${x.writtenOff ? `<b class="negc">${eur(st.unpaid)} written off</b>` : `<b class="${st.owed ? 'warnc' : 'okc'}">owed ${eur(st.owed)}</b>`}</p>` : ''}
       <div class="row between wrap mt">${isNew ? '<span></span>' : `<button class="btn ghost danger" data-act="delTenant" data-id="${x.id}">Delete</button>`}<div class="row gap"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="saveTenant" data-id="${isNew ? '' : x.id}">Save</button></div></div>`;
   }
   function attention(kf) {
@@ -2968,7 +2975,7 @@ function createAvailabilityForm() {
           ${catsBy('fin').length ? head('Financing') + rows('fin') : ''}
           ${sum('Net change', (c) => c.net, 'strong')}
           <tr class="sum strong"><th class="rl">Cash at month end</th>${cols.map((c) => `<td class="r${c.fc ? ' fc' : ''} ${c.end < 0 ? 'neg' : ''}">${eur(c.end)}</td>`).join('')}<td></td></tr>
-          ${LL.live(state.tenants).filter((t) => t.from && t.monthly).map((t) => { let run = 0; const rec = (m) => LL.tenantStatus(state, t, today()).payments.filter((x) => LL.mk(x.date) === m).reduce((a, x) => a + x.amount, 0); const owedTo = (m) => { run = 0; for (const mm of LL.monthRange(LL.mk(t.from), m)) run += LL.tenantDue(t, mm) - rec(mm); return run; }; return `<tr class="memo"><th class="rl">${esc(t.name)} rent owed to us${help('Not cash: rent that was due but hasn\'t arrived yet (cumulative, at month end). It turns into money in when they pay.')}</th>${cols.map((c) => { const v = c.fc || c.m < LL.mk(t.from) ? null : owedTo(c.m); return `<td class="r${c.fc ? ' fc' : ''}">${v ? `<span class="warnc">${eur(v)}</span>` : '<span class="muted">·</span>'}</td>`; }).join('')}<td></td></tr>`; }).join('')}
+          ${LL.live(state.tenants).filter((t) => t.from && t.monthly && !t.writtenOff).map((t) => { let run = 0; const rec = (m) => LL.tenantStatus(state, t, today()).payments.filter((x) => LL.mk(x.date) === m).reduce((a, x) => a + x.amount, 0); const owedTo = (m) => { run = 0; for (const mm of LL.monthRange(LL.mk(t.from), m)) run += LL.tenantDue(t, mm) - rec(mm); return run; }; return `<tr class="memo"><th class="rl">${esc(t.name)} rent owed to us${help('Not cash: rent that was due but hasn\'t arrived yet (cumulative, at month end). It turns into money in when they pay.')}</th>${cols.map((c) => { const v = c.fc || c.m < LL.mk(t.from) ? null : owedTo(c.m); return `<td class="r${c.fc ? ' fc' : ''}">${v ? `<span class="warnc">${eur(v)}</span>` : '<span class="muted">·</span>'}</td>`; }).join('')}<td></td></tr>`; }).join('')}
         </tbody></table></div>
       <p class="muted small">Actual months up to ${dmy(agg.lastBankDate)}, the last day with bank data. Forecast: sales at the pace of the last 6 weeks; fixed costs when they are due; instructor pay from the planned classes; events, rentals, rent from tenants and open bills when they are due. Details: Help → Result, runway, buffer.</p>
     </div>
@@ -3746,7 +3753,7 @@ function createAvailabilityForm() {
       </div>
       <div class="card">
         <div class="row between wrap"><h2>Tenants${help('Anyone who rents space from you every month (e.g. the coffee bar). Rent that is due but not paid shows under Overview → Open money and in Cash flow. One-off room rentals are under Planning → Events.')}</h2><button class="btn sm" data-act="newTenant">+ Add tenant</button></div>
-        ${LL.live(state.tenants).map((x) => { const st = LL.tenantStatus(state, x, today()); return `<button class="omrow" data-act="editTenant" data-id="${x.id}"><span><b>${esc(x.name)}</b><br><span class="small muted">${eur(x.monthly)} a month${x.from ? ' since ' + dmy(x.from) : ''}${x.payFrom ? ' · pays from ' + dmy(x.payFrom) : ''}</span></span><span class="${st.owed ? 'warnc' : 'okc'} b">${st.owed ? 'owes ' + eur(st.owed) : 'paid up'}</span></button>`; }).join('') || '<p class="muted small">None yet.</p>'}
+        ${LL.live(state.tenants).map((x) => { const st = LL.tenantStatus(state, x, today()); return `<button class="omrow" data-act="editTenant" data-id="${x.id}"><span><b>${esc(x.name)}</b><br><span class="small muted">${eur(x.monthly)} a month${x.from ? ' since ' + dmy(x.from) : ''}${x.endDate ? ' · until ' + dmy(x.endDate) : ''}${x.payFrom && !x.writtenOff ? ' · pays from ' + dmy(x.payFrom) : ''}</span>${x.notes ? `<br><span class="small muted">${esc(x.notes)}</span>` : ''}</span><span class="${x.writtenOff ? 'negc' : st.owed ? 'warnc' : 'okc'} b">${x.writtenOff ? (st.unpaid ? eur(st.unpaid) + ' written off' : 'ended') : st.owed ? 'owes ' + eur(st.owed) : 'paid up'}</span></button>`; }).join('') || '<p class="muted small">None yet.</p>'}
       </div>
       <div class="card">
         <h2>General</h2>
@@ -3824,7 +3831,7 @@ function createAvailabilityForm() {
       <p><b>Ads</b> come from the Meta report by age and gender: spend, clicks, how many clicks actually load the page, and how much went outside your main audience (women 25–54).</p>
       <p><b>Export report</b> (top of the page): last month's report with the short version, the money, the numbers to watch and what to do next. Print it or save it as PDF.</p>`)}
     ${sec('open', 'Open money: invoices and tenants', `<p><b>Overview → Open money</b> lists invoices you still have to pay (<i>+ Invoice to pay</i>) and money others owe you. Each open invoice goes into the forecast in the month it is due. When the payment appears in an imported bank statement (same amount, matching name) it is ticked off automatically; you can also mark it paid by hand.</p>
-      <p><b>Tenants</b> (Settings → Tenants): monthly rent, since when it is due, when regular payments start, and how the back rent is paid (in one go or in instalments). Until it is paid, the rent owed shows in Open money and as a grey line at the bottom of Cash flow. It goes into the forecast once a payment date is set.</p>`)}
+      <p><b>Tenants</b> (Settings → Tenants): monthly rent, since when it is due, when regular payments start, and how the back rent is paid (in one go or in instalments). Until it is paid, the rent owed shows in Open money and as a grey line at the bottom of Cash flow. It goes into the forecast once a payment date is set. If a tenant leaves, set <i>Rent ends on</i>; if the open rent won't be paid, tick <i>written off</i>: it then leaves Open money, Cash flow and the forecast, and stays in Settings as a record.</p>`)}
     ${sec('team', 'Instructors: paid, unpaid, invoices', `<p>In <b>Settings → Instructors</b> set each person to <i>Paid</i>, <i>Unpaid</i> or <i>Not in tool</i> (hidden from the money, still schedulable). For paid instructors enter the rate per class and the name that appears on the bank statement. <i>Paid from</i> is for someone who starts unpaid and later sends invoices. <b>+ Add instructor</b> adds someone new.</p>`)}
     ${sec('share', 'Sharing with your co-owner', `<p>Both of you use the same app link. In <b>Settings → Sync</b>, each device connects with the same <b>token</b>, <b>Sync ID</b> and <b>passphrase</b>. Changes appear on the other devices within seconds. Share these three through a password manager, not one chat message.</p>`)}
     ${sec('lock', 'Face ID and PIN', `<p><b>Settings → App lock</b>: choose a PIN and tick Face ID / Touch ID. From then on the app asks every time you open it, and after 2 minutes away. Set it up on each device. Forgot the PIN? Remove the app from the device and connect sync again: your data comes back from the encrypted sync file.</p>`)}
@@ -3930,7 +3937,7 @@ function createAvailabilityForm() {
     editTenant: (el) => { const x = state.tenants[el.dataset.id]; if (x) openModal(tenantEditor(x)); },
     saveTenant: (el) => {
       const id = el.dataset.id || newId('t'); const x = state.tenants[id] || { id };
-      Object.assign(x, { name: $('#tnName').value.trim() || 'Tenant', monthly: money($('#tnMonthly').value), from: $('#tnFrom').value, payFrom: $('#tnPayFrom').value, backPlan: (document.querySelector('input[name=tnBack]:checked') || {}).value || 'lump', backMonths: Math.max(1, parseInt($('#tnBackMonths').value, 10) || 1), backFrom: $('#tnBackFrom').value, match: $('#tnMatch').value.trim(), notes: $('#tnNotes').value, updatedAt: Date.now() });
+      Object.assign(x, { name: $('#tnName').value.trim() || 'Tenant', monthly: money($('#tnMonthly').value), from: $('#tnFrom').value, payFrom: $('#tnPayFrom').value, backPlan: (document.querySelector('input[name=tnBack]:checked') || {}).value || 'lump', backMonths: Math.max(1, parseInt($('#tnBackMonths').value, 10) || 1), backFrom: $('#tnBackFrom').value, match: $('#tnMatch').value.trim(), notes: $('#tnNotes').value, endDate: $('#tnEnd').value, writtenOff: $('#tnOff').checked, updatedAt: Date.now() });
       state.tenants[id] = x; closeModal(); save(); render(); toast('Saved.');
     },
     delTenant: (el) => { const x = state.tenants[el.dataset.id]; if (x && confirm('Delete ' + x.name + '?')) { x.deleted = true; x.updatedAt = Date.now(); closeModal(); save(); render(); } },
