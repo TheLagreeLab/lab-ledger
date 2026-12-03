@@ -509,6 +509,7 @@ table.watch td:first-child { min-width: 150px; }
 .omrow:first-of-type { border-top: 0; } .omrow:hover { background: var(--surface2); } .omrow > span:last-child { white-space: nowrap; }
 .omrow.dim { color: var(--muted); }
 .t tr.memo th, .t tr.memo td { font-size: 12.5px; color: var(--muted); border-bottom: 0; background: var(--surface); }
+.formonth { font-size: 12px; padding: 3px 6px; max-width: 100%; margin-top: 4px; }
 .omrow.static { cursor: default; } .omrow.static:hover { background: none; } .omrow.static > span:last-child { white-space: normal; flex: none; }
 .budget { gap: 0; } .budget .fld { margin: 6px 0; }
 table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
@@ -826,7 +827,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.8.2';
+  const APP_VERSION = '1.8.4';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -1063,6 +1064,38 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
   const isTaught = (c, today) => !c.deleted && !c.cancelled && c.trainer && c.date <= today;
   const isPlanned = (c, today) => !c.deleted && !c.cancelled && c.trainer && c.date > today;
 
+  // ---------- which month a payment belongs to ----------
+  function viewMonths(state, bank) {
+    const out = new Map();
+    const k8 = (p) => norm(p).replace(/[^a-zäöüß]/g, '').slice(0, 8);
+    // rent: payments fill the months in order since the first one, so November's rent paid on 1 December counts for November
+    const rents = bank.filter((t) => t._c.cat === 'rent' && t.amount < 0 && t.date >= (state.settings.openingDate || '2000-01-01').slice(0, 7));
+    if (rents.length) {
+      const byKey = {}; for (const t of rents) (byKey[k8(t.party)] = byKey[k8(t.party)] || []).push(t);
+      const main = Object.values(byKey).sort((a, b) => b.length - a.length)[0];
+      const freq = {}; for (const t of main) freq[t.amount] = (freq[t.amount] || 0) + 1;
+      const amt = +state.settings.rentMonthly > 0 ? +state.settings.rentMonthly : -Object.entries(freq).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+      if (amt > 0) { let cum = 0; const m0 = mk(main[0].date); for (const t of main) { const mid = cum + -t.amount / 2; out.set(t.id, addMonths(m0, Math.floor(mid / amt))); cum += -t.amount; } }
+    }
+    // agreed room rentals: a payment close to its due date counts for the month it is due
+    const used = new Set();
+    for (const e of live(state.events || {})) for (const p of e.payments || []) {
+      const t = bank.find((x) => !used.has(x.id) && x._c.cat === 'rental_in' && Math.abs(x.amount - p.amount) <= 100 && Math.abs(new Date(x.date) - new Date(p.due)) <= 20 * 864e5);
+      if (t) { used.add(t.id); out.set(t.id, mk(p.due)); }
+    }
+    // refunds: back to the month of the purchase they undo
+    const mkey = (p) => norm(p).replace(/[^a-z0-9]/g, '').slice(0, 6);
+    for (const r of bank) {
+      if (r.amount <= 0 || !['out', 'setup'].includes((CATS[r._c.cat] || {}).group)) continue;
+      const cands = bank.filter((p) => p.amount < 0 && p.date <= r.date && p.date >= addDays(r.date, -150) && mkey(p.party) === mkey(r.party) && -p.amount >= r.amount - 100);
+      if (!cands.length) continue;
+      const exact = cands.filter((p) => Math.abs(-p.amount - r.amount) <= 100);
+      const p = (exact.length ? exact : cands)[(exact.length ? exact : cands).length - 1];
+      out.set(r.id, mk(p.date));
+    }
+    return out;
+  }
+
   // ---------- aggregate everything per month ----------
   function aggregate(state, todayIso) {
     const today = todayIso || new Date().toISOString().slice(0, 10);
@@ -1070,7 +1103,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const sts = live(state.statements).sort((a, b) => (a.date < b.date ? -1 : 1));
     const months = {};
     const M = (m) => (months[m] = months[m] || {
-      m, cats: {}, groups: { in: 0, out: 0, setup: 0, tax: 0, fin: 0 }, net: 0, end: null,
+      m, cats: {}, groups: { in: 0, out: 0, setup: 0, tax: 0, fin: 0 }, net: 0, end: null, vcats: {}, vgroups: { in: 0, out: 0, setup: 0, tax: 0, fin: 0 },
       sales: { gross: 0, net: 0, count: 0, refunds: 0, byGroup: {}, voucherRedeemed: 0 }, vouchers: { gross: 0, net: 0, count: 0 },
       classes: { taught: 0, paidTaught: 0, attendees: 0, capacity: 0, planned: 0, byIns: {} },
       ins: { expected: 0, paidNet: 0, payroll: 0, byIns: {} },
@@ -1092,6 +1125,13 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         if (c.cat === 'instructors') { sm.ins.paidNet += -t.amount; if (c.who) sm.ins.byIns[c.who] = sm.ins.byIns[c.who] || { classes: 0, expected: 0, paid: 0 }, sm.ins.byIns[c.who].paid += -t.amount; }
         else sm.ins.payroll += -t.amount;
       }
+    }
+    // Which month a payment belongs to (for the cash flow table): rent paid late, a renter paying early, refunds.
+    // The bank balance stays by date; only the monthly categories move.
+    const vm = viewMonths(state, bank);
+    for (const t of bank) {
+      const m = t.forMonth || vm.get(t.id) || mk(t.date); t._vm = m;
+      const mv = M(m); mv.vcats[t._c.cat] = (mv.vcats[t._c.cat] || 0) + t.amount; mv.vgroups[CATS[t._c.cat] ? CATS[t._c.cat].group : 'out'] += t.amount;
     }
     // sales (revenue report). Payments made with a studio gift voucher aren't new money: the voucher sale was.
     for (const s of live(state.sales)) {
@@ -1245,7 +1285,13 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         if (tot.length >= 2) amt = tot[Math.floor(tot.length / 2)];
       }
       if (cat === 'rent' && +state.settings.rentMonthly > 0) amt = -Math.abs(+state.settings.rentMonthly);
-      if (every === 12) { const amt = list.filter((t) => t.date > addDays(last.date, -60)).reduce((a, t) => a + t.amount, 0); out.push({ cat, party: last.party, amount: amt, every, last: list.filter((t) => t.date > addDays(last.date, -60))[0].date, day: 1 }); continue; }
+      if (every === 12) {
+        let yAmt = list.filter((t) => t.date > addDays(last.date, -60)).reduce((a, t) => a + t.amount, 0), yLast = list.filter((t) => t.date > addDays(last.date, -60))[0].date;
+        // a yearly payment with a known due month (e.g. the licence is due in August, even if it was paid late)
+        const yd = (state.settings.yearlyDue || {})[cat];
+        if (yd && yd.month) { const y = +yLast.slice(0, 4) - (+yLast.slice(5, 7) < +yd.month ? 1 : 0); yLast = `${y}-${String(yd.month).padStart(2, '0')}-15`; if (+yd.amount) yAmt = -Math.abs(+yd.amount); }
+        out.push({ cat, party: last.party, amount: yAmt, every, last: yLast, day: 15 }); continue;
+      }
       if (!every) {
         // irregular: spread over the months it covers (only if it happened recently)
         if (last.date < addDays(agg.lastBankDate || agg.today, -120)) continue;
@@ -1831,6 +1877,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     if (p.slots && !(st.slots || []).length) st.slots = p.slots;
     if (p.studioName && !st.studioName) st.studioName = p.studioName;
     if (p.address && !st.address) st.address = p.address;
+    if (p.yearlyDue) st.yearlyDue = Object.assign({}, st.yearlyDue, p.yearlyDue);
     if (p.logo) st.logo = p.logo;
     for (const rx of p.dropEvents || []) { const r = new RegExp(rx, 'i'); for (const e of live(state.events)) if (e.kind !== 'rental' && !/^e-/.test(e.id) && r.test(e.title) && !(e.budget && e.budget.price)) { e.deleted = true; e.updatedAt = now(); } }
     for (const a of p.actions || []) if (!state.actions[a.id]) state.actions[a.id] = Object.assign({ updatedAt: now() }, a);
@@ -3299,7 +3346,7 @@ function createAvailabilityForm() {
     let ms = agg.months.filter((m) => m.m <= lastBank && m.m !== partialM);
     if (!ui.cfAll) ms = ms.filter((m) => m.m >= LL.addMonths(LL.mk(state.settings.openingDate), -1));
     const cols = [
-      ...ms.map((m) => ({ m: m.m, cats: m.cats, groups: m.groups, op: m.op, net: m.net, end: m.end, fc: false })),
+      ...ms.map((m) => ({ m: m.m, cats: m.vcats, groups: m.vgroups, op: m.vgroups.in + m.vgroups.out, net: Object.values(m.vgroups).reduce((a, v) => a + v, 0), end: m.end, fc: false })),
       ...fcAll.map((f) => ({ m: f.m, cats: f.cats, groups: f.groups, op: f.op, net: f.net, end: f.end, fc: true, partial: f.partial })),
     ];
     const act = cols.filter((c) => !c.fc);
@@ -3325,6 +3372,7 @@ function createAvailabilityForm() {
           <tr class="sum strong"><th class="rl">Cash at month end</th>${cols.map((c) => `<td class="r${c.fc ? ' fc' : ''} ${c.end < 0 ? 'neg' : ''}">${eur(c.end)}</td>`).join('')}<td></td></tr>
           ${LL.live(state.tenants).filter((t) => t.from && t.monthly && !t.writtenOff).map((t) => { let run = 0; const rec = (m) => LL.tenantStatus(state, t, today()).payments.filter((x) => LL.mk(x.date) === m).reduce((a, x) => a + x.amount, 0); const owedTo = (m) => { run = 0; for (const mm of LL.monthRange(LL.mk(t.from), m)) run += LL.tenantDue(t, mm) - rec(mm); return run; }; return `<tr class="memo"><th class="rl">${esc(t.name)} rent owed to us${help('Not cash: rent that was due but hasn\'t arrived yet (cumulative, at month end). It turns into money in when they pay.')}</th>${cols.map((c) => { const v = c.fc || c.m < LL.mk(t.from) ? null : owedTo(c.m); return `<td class="r${c.fc ? ' fc' : ''}">${v ? `<span class="warnc">${eur(v)}</span>` : '<span class="muted">·</span>'}</td>`; }).join('')}<td></td></tr>`; }).join('')}
         </tbody></table></div>
+      <p class="muted small">Payments are shown in the month they belong to: rent paid late counts for its month (in order since the first rent), a renter paying a few days early counts for the month it was due, and refunds go back to the month of the purchase. Change it per payment in Transactions (<i>Counts for</i>). <i>Cash at month end</i> is always the real bank balance.</p>
       <p class="muted small">Actual months up to ${dmy(agg.lastBankDate)}, the last day with bank data. Forecast: sales at the pace of the last 6 weeks; fixed costs when they are due; instructor pay from the planned classes; events, rentals, rent from tenants and open bills when they are due. Details: Help → Result, runway, buffer.</p>
     </div>
     ${vatCard()}`;
@@ -3468,7 +3516,7 @@ function createAvailabilityForm() {
     const months = [...new Set(agg.bank.map((t) => LL.mk(t.date)))].sort().reverse();
     const q = (ui.txQ || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     let list = agg.bank.slice().reverse();
-    if (ui.txMonth) list = list.filter((t) => LL.mk(t.date) === ui.txMonth);
+    if (ui.txMonth) list = list.filter((t) => (t._vm || LL.mk(t.date)) === ui.txMonth || LL.mk(t.date) === ui.txMonth);
     if (ui.txCat) list = list.filter((t) => t._c.cat === ui.txCat);
     if (q) list = list.filter((t) => (t.party + ' ' + t.text + ' ' + (CATS[t._c.cat] || {}).label).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q));
     const total = list.reduce((a, t) => a + t.amount, 0);
@@ -3488,7 +3536,8 @@ function createAvailabilityForm() {
           <div class="tx-amt ${cls(t.amount)}">${eur(t.amount, true)}</div>
           <div class="tx-cat"><select data-act="setCat" data-id="${t.id}" aria-label="Category">${opts(t._c.cat)}</select>
           ${t._c.cat === 'instructors' ? `<select data-act="setWho" data-id="${t.id}" aria-label="Instructor"><option value="">Who?</option>${paid.map((i) => `<option value="${i.id}"${i.id === t._c.who ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</select>` : ''}
-          ${t._c.manual ? '<span class="tag">set by you</span>' : ''}</div>
+          ${t._c.manual ? '<span class="tag">set by you</span>' : ''}
+          <select class="formonth" data-act="setFor" data-id="${t.id}" aria-label="Counts for month"><option value="">${t._vm && t._vm !== LL.mk(t.date) ? 'Counts for ' + mName(t._vm) + ' (auto)' : 'Counts for ' + mName(LL.mk(t.date))}</option>${[-2, -1, 0, 1, 2].map((d) => LL.addMonths(LL.mk(t.date), d)).map((m) => `<option value="${m}"${t.forMonth === m ? ' selected' : ''}>Counts for ${mName(m)}${t.forMonth === m ? ' (set by you)' : ''}</option>`).join('')}</select></div>
         </div>`).join('') || '<p class="muted">Nothing found.</p>'}</div>
     </div>`;
   }
@@ -4409,6 +4458,7 @@ function createAvailabilityForm() {
     },
   };
   const CHANGE = {
+    setFor: (el) => { const t = state.bank[el.dataset.id]; if (!t) return; t.forMonth = el.value || ''; t.updatedAt = Date.now(); save(); render(); toast(el.value ? `Counts for ${mName(el.value)} in Cash flow.` : 'Back to automatic.'); },
     setRent: (el) => { state.settings.rentMonthly = money(el.value) || 0; state.settings.updatedAt = Date.now(); save(); render(); toast(state.settings.rentMonthly ? 'Rent set.' : 'Rent from the bank again.'); },
     actSet: (el) => {
       const box = el.closest('[data-sid]'); if (!box) return;
