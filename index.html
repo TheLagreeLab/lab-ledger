@@ -826,7 +826,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.8';
+  const APP_VERSION = '1.8.1';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -1238,6 +1238,13 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       const recent = list.slice(-3).map((t) => t.amount);
       const amount = every === 0.5 ? list.filter((t) => t.date > addDays(last.date, -31)).reduce((a, t) => a + t.amount, 0) : recent.sort((a, b) => a - b)[Math.floor(recent.length / 2)];
       if (every === 0.5) every = 1;
+      let amt = amount;
+      if (every === 1) {
+        const byM = {}; for (const t of list.filter((x) => x.date > addDays(last.date, -190))) byM[mk(t.date)] = (byM[mk(t.date)] || 0) + t.amount;
+        const tot = Object.values(byM).sort((a, b) => Math.abs(a) - Math.abs(b));
+        if (tot.length >= 2) amt = tot[Math.floor(tot.length / 2)];
+      }
+      if (cat === 'rent' && +state.settings.rentMonthly > 0) amt = -Math.abs(+state.settings.rentMonthly);
       if (every === 12) { const amt = list.filter((t) => t.date > addDays(last.date, -60)).reduce((a, t) => a + t.amount, 0); out.push({ cat, party: last.party, amount: amt, every, last: list.filter((t) => t.date > addDays(last.date, -60))[0].date, day: 1 }); continue; }
       if (!every) {
         // irregular: spread over the months it covers (only if it happened recently)
@@ -1246,7 +1253,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         out.push({ cat, party: last.party, amount: list.reduce((a, t) => a + t.amount, 0) / months, every: 0, last: last.date });
         continue;
       }
-      out.push({ cat, party: last.party, amount, every, last: last.date, day: +last.date.slice(8, 10) });
+      out.push({ cat, party: last.party, amount: amt, every, last: last.date, day: +last.date.slice(8, 10) });
     }
     return out;
   }
@@ -1410,15 +1417,24 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const items = [];
     const put = (date, amount, label, kind) => { if (amount && date > start && date <= end) items.push({ date, amount, label, kind: kind || 'other' }); };
     const ref = lastFullMonths(agg, 3);
+    const key8 = (p) => norm(p).replace(/[^a-zäöüß]/g, '').slice(0, 8);
+    const paidSum = (m, cat, party) => agg.bank.filter((t) => mk(t.date) === m && t._c.cat === cat && t.amount < 0 && (!party || key8(t.party) === key8(party))).reduce((a, t) => a + t.amount, 0);
     const wasPaid = (m, cat, party) => agg.bank.some((t) => mk(t.date) === m && t._c.cat === cat && t.amount < 0 && (!party || norm(t.party).replace(/[^a-zäöüß]/g, '').slice(0, 8) === norm(party).replace(/[^a-zäöüß]/g, '').slice(0, 8)));
     // regular payments on their usual day; a monthly one that should have gone out already but hasn't is due now
     for (const r of fc.recurring) {
       if (!r.every) continue;
       for (const m of monthRange(startM, mk(end))) {
-        if (!dueIn(r, m)) continue;
+        if (!dueIn(r, m) && !(m === startM && r.every === 1)) continue;
         let date = `${m}-${String(Math.min(r.day || 1, daysIn(m))).padStart(2, '0')}`;
-        if (m === startM) { if (wasPaid(m, r.cat, r.party)) continue; if (date <= start) date = addDays(start, 1); }
-        put(date, r.amount, ((CATS[r.cat] || {}).label || r.cat) + (m === startM && date === addDays(start, 1) ? ' (not paid yet)' : ''), r.cat);
+        let amount = r.amount, note = '';
+        if (m === startM) {
+          // already paid this month? (a month paid in two parts only counts as paid once both are in)
+          const paid = paidSum(m, r.cat, r.party);
+          if (paid <= r.amount * 0.9) continue;
+          if (paid < 0) { amount = r.amount - paid; note = ' (rest not paid yet)'; }
+          if (date <= start) { date = addDays(start, 1); note = note || ' (not paid yet)'; }
+        }
+        put(date, amount, ((CATS[r.cat] || {}).label || r.cat) + note, r.cat);
       }
       // missed in the month before as well (e.g. paid late)
       if (r.every === 1 && r.last < `${addMonths(startM, -1)}-01` && !wasPaid(addMonths(startM, -1), r.cat, r.party) && ['rent', 'loan_repay'].includes(r.cat)) put(addDays(start, 1), r.amount, (CATS[r.cat] || {}).label + ' (last month, not paid yet)', r.cat);
@@ -2842,9 +2858,9 @@ function createAvailabilityForm() {
     const steps = [];
     // --- now ---
     if (rentAmt) steps.push({ key: 'prisma', when: 'now', kind: 'move', type: 'defer', cat: 'rent', title: 'Talk to Prisma before the rent is due',
-      def: { amount: Math.round(rentAmt / 2 / 100) * 100, from: c.nextRent ? c.nextRent.date : `${next}-01`, to: `${LL.addMonths(next, 1)}-28` },
-      fields: [['amount', 'Amount moved €'], ['from', 'Instead of'], ['to', 'New date']],
-      why: `Rent is ${eur(rentAmt)} a month${c.nextRent ? (/not paid/.test(c.nextRent.label) ? `; last month's rent isn't in the imported bank data yet (if it's paid, import the statement)` : `; the next one is due around <b>${dmy(c.nextRent.date)}</b>`) : ''}. Call Jakob <b>before</b> it's due, not after: explain the Brunos exit and ask to pay part now and the rest later (or in two instalments). A landlord prefers a clear plan to a missed payment. Put what he agrees here.`,
+      def: { amount: 0, from: c.nextRent ? c.nextRent.date : `${next}-01`, to: `${LL.addMonths(next, 1)}-28` },
+      fields: [['amount', 'Part paid later €'], ['from', 'Instead of'], ['to', 'Paid on']],
+      why: `Rent is ${eur(rentAmt)} a month${c.nextRent ? (/not paid/.test(c.nextRent.label) ? `; last month's rent isn't in the imported bank data yet (if it's paid, import the statement)` : `; the next one is due around <b>${dmy(c.nextRent.date)}</b>`) : ''}. Call Jakob <b>before</b> it's due, not after: explain the Brunos exit and ask to pay part now and the rest later (or in two instalments). A landlord prefers a clear plan to a missed payment. If he agrees, enter only the part that's paid later (the rest stays on the normal date); the monthly rent stays ${eur(rentAmt)}.`,
       effect: 'moves money to a later date' });
     if (loanAmt) steps.push({ key: 'loan', when: 'now', kind: 'move', type: 'pause', cat: 'loan_repay', title: 'Ask Erste to pause the loan repayments',
       def: { amount: Math.round(loanAmt), from: c.nextLoan ? c.nextLoan.date : `${next}-01`, months: 6 },
@@ -4053,6 +4069,7 @@ function createAvailabilityForm() {
         <h2>General</h2>
         <label class="fld">Opening day<input class="in" type="date" value="${state.settings.openingDate}" data-act="setSetting" data-f="openingDate"></label>
         <label class="fld">Safety buffer (months of running costs)<input class="in num" inputmode="numeric" value="${state.settings.bufferMonths}" data-act="setSetting" data-f="bufferMonths"></label>
+        <label class="fld">Rent per month €<input class="in" inputmode="decimal" data-act="setRent" value="${state.settings.rentMonthly ? nf2.format(state.settings.rentMonthly / 100) : ''}" placeholder="from the bank (usual monthly total)"><span class="muted small">Only if the app guesses wrong, e.g. after a month paid in two halves. Empty = from the bank.</span></label>
         <label class="fld">VAT in the forecast<select class="in" data-act="setSetting" data-f="vatMode"><option value="monthly" ${state.settings.vatMode !== 'off' ? 'selected' : ''}>Filed monthly (UVA)</option><option value="off" ${state.settings.vatMode === 'off' ? 'selected' : ''}>Leave out</option></select></label>
         <label class="fld">Name on exported schedules and reports<input class="in" value="${esc(state.settings.studioName || '')}" data-act="setSetting" data-f="studioName" placeholder="Studio name"></label>
         <h2 class="mt">Growth targets${help('Used in Growth → The numbers to watch and in the monthly report. Starting points from the sales diagnosis; change them as you learn.')}</h2>
@@ -4354,6 +4371,7 @@ function createAvailabilityForm() {
     },
   };
   const CHANGE = {
+    setRent: (el) => { state.settings.rentMonthly = money(el.value) || 0; state.settings.updatedAt = Date.now(); save(); render(); toast(state.settings.rentMonthly ? 'Rent set.' : 'Rent from the bank again.'); },
     actSet: (el) => {
       const box = el.closest('[data-sid]'); if (!box) return;
       const id = box.dataset.sid, f = el.dataset.f;
