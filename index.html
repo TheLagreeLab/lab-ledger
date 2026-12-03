@@ -826,7 +826,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.8.2';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -1253,7 +1253,8 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         out.push({ cat, party: last.party, amount: list.reduce((a, t) => a + t.amount, 0) / months, every: 0, last: last.date });
         continue;
       }
-      out.push({ cat, party: last.party, amount: amt, every, last: last.date, day: +last.date.slice(8, 10) });
+      const days = list.slice(-5).map((t) => +t.date.slice(8, 10)).sort((a, b) => a - b);
+      out.push({ cat, party: last.party, amount: amt, every, last: last.date, day: days[Math.floor(days.length / 2)] });
     }
     return out;
   }
@@ -1385,6 +1386,24 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return changed;
   }
 
+  // Rent owed at the last bank date: months due since the first rent payment vs everything paid since then.
+  // So a late payment (November's rent paid on 1 December) counts for November, and December is still due.
+  function rentStatus(state, agg, r) {
+    if (!r || r.cat !== 'rent' || r.every !== 1) return null;
+    const k8 = (p) => norm(p).replace(/[^a-zäöüß]/g, '').slice(0, 8);
+    const openM = mk(state.settings.openingDate || '2000-01-01');
+    const pays = agg.bank.filter((t) => t._c.cat === 'rent' && t.amount < 0 && k8(t.party) === k8(r.party) && mk(t.date) >= openM);
+    if (!pays.length) return null;
+    const last = agg.lastBankDate || agg.today, lastM = mk(last);
+    const firstM = mk(pays.map((t) => t.date).sort()[0]);
+    const thruM = +last.slice(8, 10) >= (r.day || 1) ? lastM : addMonths(lastM, -1);
+    const months = thruM < firstM ? 0 : monthRange(firstM, thruM).length;
+    const paid = -pays.reduce((a, t) => a + t.amount, 0);
+    const owed = months * -r.amount - paid; // > 0: behind, < 0: paid ahead
+    const thisMonthDue = +last.slice(8, 10) < (r.day || 1); // this month's rent still to come on its usual day
+    return { owed, months, paid, thruM, thisMonthDue };
+  }
+
   // ---------- action plan ----------
   // statuses that count: agreed/done always; asked/talking only in the "if it works out" view
   const ACT_ON = ['agreed', 'done'], ACT_MAYBE = ['asked', 'talking'];
@@ -1421,8 +1440,25 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const paidSum = (m, cat, party) => agg.bank.filter((t) => mk(t.date) === m && t._c.cat === cat && t.amount < 0 && (!party || key8(t.party) === key8(party))).reduce((a, t) => a + t.amount, 0);
     const wasPaid = (m, cat, party) => agg.bank.some((t) => mk(t.date) === m && t._c.cat === cat && t.amount < 0 && (!party || norm(t.party).replace(/[^a-zäöüß]/g, '').slice(0, 8) === norm(party).replace(/[^a-zäöüß]/g, '').slice(0, 8)));
     // regular payments on their usual day; a monthly one that should have gone out already but hasn't is due now
+    const rs = rentStatus(state, agg, fc.recurring.find((r) => r.cat === 'rent'));
+    let rentCredit = rs && rs.owed < 0 ? -rs.owed : 0;
+    if (rs && rs.owed > -fc.recurring.find((r) => r.cat === 'rent').amount * 0.1) {
+      const amt1 = -fc.recurring.find((r) => r.cat === 'rent').amount, n = Math.max(1, Math.round(rs.owed / amt1));
+      const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      const names = []; for (let i = n - 1; i >= 0; i--) names.push(MN[+addMonths(rs.thruM, -i).slice(5, 7) - 1]);
+      put(addDays(start, 1), -rs.owed, `Rent for ${names.join(' & ')} not paid yet`, 'rent');
+    }
     for (const r of fc.recurring) {
       if (!r.every) continue;
+      if (rs && r.cat === 'rent') {
+        for (const m of monthRange(startM, mk(end))) {
+          const date = `${m}-${String(Math.min(r.day || 1, daysIn(m))).padStart(2, '0')}`;
+          if (date <= start) continue;
+          if (rentCredit >= -r.amount * 0.9) { rentCredit += r.amount; continue; }
+          put(date, r.amount, 'Rent', 'rent');
+        }
+        continue;
+      }
       for (const m of monthRange(startM, mk(end))) {
         if (!dueIn(r, m) && !(m === startM && r.every === 1)) continue;
         let date = `${m}-${String(Math.min(r.day || 1, daysIn(m))).padStart(2, '0')}`;
@@ -1437,7 +1473,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         put(date, amount, ((CATS[r.cat] || {}).label || r.cat) + note, r.cat);
       }
       // missed in the month before as well (e.g. paid late)
-      if (r.every === 1 && r.last < `${addMonths(startM, -1)}-01` && !wasPaid(addMonths(startM, -1), r.cat, r.party) && ['rent', 'loan_repay'].includes(r.cat)) put(addDays(start, 1), r.amount, (CATS[r.cat] || {}).label + ' (last month, not paid yet)', r.cat);
+      if (r.every === 1 && r.last < `${addMonths(startM, -1)}-01` && !wasPaid(addMonths(startM, -1), r.cat, r.party) && r.cat === 'loan_repay') put(addDays(start, 1), r.amount, (CATS[r.cat] || {}).label + ' (last month, not paid yet)', r.cat);
     }
     // instructors on their usual pay day
     const pd = agg.bank.filter((t) => t._c.cat === 'instructors' && t.amount < 0 && t.date > addDays(start, -100)).map((t) => +t.date.slice(8, 10)).sort((a, b) => a - b);
@@ -1520,6 +1556,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const insSum = ref.reduce((a, m) => a + (m.cats.instructors || 0), 0), paySum = ref.reduce((a, m) => a + (m.cats.payroll || 0), 0);
     const sI = insSum + paySum !== 0 ? insSum / (insSum + paySum) : 0.8;
     const insAvg = avg(ref.map((m) => (m.cats.instructors || 0) + (m.cats.payroll || 0)));
+    const rentRec = rec.find((r) => r.cat === 'rent'), rentSt = rentStatus(state, agg, rentRec);
     const prevEnd = agg.months.find((x) => x.m === addMonths(startM, -1));
     let bal = prevEnd ? prevEnd.end : agg.cash, low = bal, high = bal;
     const out = []; const fcCatsBy = {};
@@ -1551,7 +1588,8 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         const left = Math.max(0, (daysIn(m) - lastDay) / daysIn(m));
         for (const k of Object.keys(CATS)) {
           const act = mm.cats[k] || 0;
-          if (FIXED.includes(k)) cats[k] = act || cats[k] || 0;
+          if (k === 'rent' && rentSt) cats[k] = act - Math.max(0, rentSt.owed) + (rentSt.thisMonthDue ? rentRec.amount : 0);
+          else if (FIXED.includes(k)) cats[k] = act || cats[k] || 0;
           else if (k === 'instructors' || k === 'payroll') cats[k] = act || cats[k] || 0;
           else if (cats[k] !== undefined && (CATS[k].group === 'in' || CATS[k].group === 'out')) cats[k] = act + cats[k] * left;
           else if (act) cats[k] = act;
@@ -2860,7 +2898,7 @@ function createAvailabilityForm() {
     if (rentAmt) steps.push({ key: 'prisma', when: 'now', kind: 'move', type: 'defer', cat: 'rent', title: 'Talk to Prisma before the rent is due',
       def: { amount: 0, from: c.nextRent ? c.nextRent.date : `${next}-01`, to: `${LL.addMonths(next, 1)}-28` },
       fields: [['amount', 'Part paid later €'], ['from', 'Instead of'], ['to', 'Paid on']],
-      why: `Rent is ${eur(rentAmt)} a month${c.nextRent ? (/not paid/.test(c.nextRent.label) ? `; last month's rent isn't in the imported bank data yet (if it's paid, import the statement)` : `; the next one is due around <b>${dmy(c.nextRent.date)}</b>`) : ''}. Call Jakob <b>before</b> it's due, not after: explain the Brunos exit and ask to pay part now and the rest later (or in two instalments). A landlord prefers a clear plan to a missed payment. If he agrees, enter only the part that's paid later (the rest stays on the normal date); the monthly rent stays ${eur(rentAmt)}.`,
+      why: `Rent is ${eur(rentAmt)} a month${c.nextRent ? (/not paid/.test(c.nextRent.label) ? `. Your bank data ends on ${dmy(c.cd.start)} and shows <b>${esc(c.nextRent.label.replace(/^Rent for /, 'rent for '))}</b> (${eur(-c.nextRent.amount)}). The app counts every rent month since opening against everything paid to Prisma, so a late payment counts for the month it belongs to` : `; the next one is due around <b>${dmy(c.nextRent.date)}</b>`) : ''}. Call Jakob <b>before</b> it's due, not after: explain the Brunos exit and ask to pay part now and the rest later (or in two instalments). A landlord prefers a clear plan to a missed payment. If he agrees, enter only the part that's paid later (the rest stays on the normal date); the monthly rent stays ${eur(rentAmt)}.`,
       effect: 'moves money to a later date' });
     if (loanAmt) steps.push({ key: 'loan', when: 'now', kind: 'move', type: 'pause', cat: 'loan_repay', title: 'Ask Erste to pause the loan repayments',
       def: { amount: Math.round(loanAmt), from: c.nextLoan ? c.nextLoan.date : `${next}-01`, months: 6 },
