@@ -554,6 +554,29 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 .checklist li.ok .ck { background: var(--pos); border-color: var(--pos); color: var(--surface); }
 .checklist li.ok b { color: var(--muted); text-decoration: line-through; }
 
+
+/* 1.8 action plan */
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.step.st-asked, .step.st-doing { border-left-color: var(--warn); }
+.step.st-agreed, .step.st-done { border-left-color: var(--pos); }
+.step.st-no { opacity: .6; }
+.stephead { display: flex; gap: 10px; align-items: flex-start; }
+.stepn { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: inline-flex; align-items: center; justify-content: center; font: 600 13px var(--sans); }
+.step.st-done .stepn, .step.st-agreed .stepn { background: var(--pos); }
+.stept { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stepsel { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.stepsel select { width: auto; min-width: 0; font-size: 13px; padding: 5px 8px; }
+.step .why { margin: 8px 0 6px; font-size: 14px; line-height: 1.5; }
+.stepf { display: flex; gap: 10px; flex-wrap: wrap; }
+.stepf .fld { margin: 4px 0; min-width: 130px; flex: 1; }
+.step .note { margin: 6px 0 0; }
+.step .note input { font-size: 13px; }
+.card.legal { border-color: var(--neg); background: color-mix(in srgb, var(--neg) 7%, var(--surface)); }
+.t.weeks tr.negrow td { background: color-mix(in srgb, var(--neg) 8%, transparent); }
+.t.weeks tr.lowrow td:first-child { box-shadow: inset 3px 0 0 var(--neg); }
+.linkish.inline { display: inline; width: auto; padding: 0; text-decoration: underline; color: var(--accent); }
+@media (max-width: 760px) { .stephead { flex-wrap: wrap; } .stepsel { width: 100%; justify-content: flex-start; padding-left: 36px; } }
 </style>
 </head>
 <body>
@@ -803,7 +826,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.7';
+  const APP_VERSION = '1.8';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -866,7 +889,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     { m: 'amazon|ikea|jysk|bauhaus|dm-fil|lidl|spar |billa|hofer|temu|kaufland|zara ?home|deichmann|dehner|blumen|etsy|sklum|kenay|sport-tec|lampenwelt|obi |hornbach|müller|wolt|colibri|ryzon|sb supply|abraham|sanitino|eufy|dji', c: 'supplies' },
   ];
 
-  const COLLS = ['bank', 'statements', 'sales', 'vouchers', 'classes', 'avail', 'plans', 'events', 'growth', 'bills', 'tenants'];
+  const COLLS = ['bank', 'statements', 'sales', 'vouchers', 'classes', 'avail', 'plans', 'events', 'growth', 'bills', 'tenants', 'actions'];
   // Is this instructor paid for a class in month m? ('paid from' lets someone start unpaid and switch to invoices)
   const paidIn = (ins, m) => !!ins && ins.status === 'paid' && (!ins.paidFrom || m >= ins.paidFrom);
 
@@ -888,7 +911,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         patches: [],
         updatedAt: 0,
       },
-      bank: {}, statements: {}, sales: {}, vouchers: {}, classes: {}, avail: {}, plans: {}, events: {}, growth: {}, bills: {}, tenants: {},
+      bank: {}, statements: {}, sales: {}, vouchers: {}, classes: {}, avail: {}, plans: {}, events: {}, growth: {}, bills: {}, tenants: {}, actions: {},
     };
   }
   function migrate(s) {
@@ -1355,7 +1378,115 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return changed;
   }
 
-  function forecast(state, agg, n = 3) {
+  // ---------- action plan ----------
+  // statuses that count: agreed/done always; asked/talking only in the "if it works out" view
+  const ACT_ON = ['agreed', 'done'], ACT_MAYBE = ['asked', 'talking'];
+  const actCounts = (a, opts) => !(opts && opts.none) && ACT_ON.includes(a.status) || (opts && opts.scenario && ACT_MAYBE.includes(a.status));
+  function planDated(state, opts) {
+    const out = [];
+    const nth = (from, i) => { const m = addMonths(mk(from), i), d = Math.min(+from.slice(8, 10) || 1, daysIn(m)); return `${m}-${String(d).padStart(2, '0')}`; };
+    for (const a of live(state.actions || {})) {
+      if (!actCounts(a, opts) || !a.from) continue;
+      const amt = Math.abs(+a.amount || 0), lbl = a.title || 'Plan';
+      if (a.kind === 'lead') {
+        const n = +a.months || 12;
+        if (+a.monthly) for (let i = 0; i < n; i++) out.push({ date: nth(a.from, i), amount: Math.abs(+a.monthly), cat: a.cat || 'rental_in', label: lbl });
+        if (+a.oneOff) out.push({ date: a.from, amount: Math.abs(+a.oneOff), cat: a.cat || 'rental_in', label: lbl });
+        continue;
+      }
+      if (!amt) continue;
+      if (a.type === 'defer') { out.push({ date: a.from, amount: amt, cat: a.cat, label: lbl + ' (moved)' }); if (a.to) out.push({ date: a.to, amount: -amt, cat: a.cat, label: lbl + ' (new date)' }); }
+      else if (a.type === 'pause' || a.type === 'saving') { const n = +a.months || (a.type === 'pause' ? 6 : 12); for (let i = 0; i < n; i++) out.push({ date: nth(a.from, i), amount: amt, cat: a.cat, label: lbl }); }
+      else if (a.type === 'inflow') out.push({ date: a.from, amount: amt, cat: a.cat || 'other_in', label: lbl });
+      else if (a.type === 'outflow') out.push({ date: a.from, amount: -amt, cat: a.cat || 'other_out', label: lbl });
+    }
+    return out;
+  }
+  // Day by day for the next weeks, from the last day with bank data: what comes in, what goes out, where cash ends up.
+  function cashDays(state, agg, opts = {}, days = 70) {
+    const fc = forecast(state, agg, 4, opts);
+    const start = agg.lastBankDate || agg.today, end = addDays(start, days);
+    const startM = mk(start), lastDay = +start.slice(8, 10);
+    const items = [];
+    const put = (date, amount, label, kind) => { if (amount && date > start && date <= end) items.push({ date, amount, label, kind: kind || 'other' }); };
+    const ref = lastFullMonths(agg, 3);
+    const wasPaid = (m, cat, party) => agg.bank.some((t) => mk(t.date) === m && t._c.cat === cat && t.amount < 0 && (!party || norm(t.party).replace(/[^a-zäöüß]/g, '').slice(0, 8) === norm(party).replace(/[^a-zäöüß]/g, '').slice(0, 8)));
+    // regular payments on their usual day; a monthly one that should have gone out already but hasn't is due now
+    for (const r of fc.recurring) {
+      if (!r.every) continue;
+      for (const m of monthRange(startM, mk(end))) {
+        if (!dueIn(r, m)) continue;
+        let date = `${m}-${String(Math.min(r.day || 1, daysIn(m))).padStart(2, '0')}`;
+        if (m === startM) { if (wasPaid(m, r.cat, r.party)) continue; if (date <= start) date = addDays(start, 1); }
+        put(date, r.amount, ((CATS[r.cat] || {}).label || r.cat) + (m === startM && date === addDays(start, 1) ? ' (not paid yet)' : ''), r.cat);
+      }
+      // missed in the month before as well (e.g. paid late)
+      if (r.every === 1 && r.last < `${addMonths(startM, -1)}-01` && !wasPaid(addMonths(startM, -1), r.cat, r.party) && ['rent', 'loan_repay'].includes(r.cat)) put(addDays(start, 1), r.amount, (CATS[r.cat] || {}).label + ' (last month, not paid yet)', r.cat);
+    }
+    // instructors on their usual pay day
+    const pd = agg.bank.filter((t) => t._c.cat === 'instructors' && t.amount < 0 && t.date > addDays(start, -100)).map((t) => +t.date.slice(8, 10)).sort((a, b) => a - b);
+    const payDay = pd.length ? pd[Math.floor(pd.length / 2)] : 15;
+    for (const f of fc.months) {
+      const m = f.m, amt = (f.cats.instructors || 0) + (f.cats.payroll || 0);
+      if (m === startM && agg.byMonth[m] && (agg.byMonth[m].cats.instructors || 0) < 0) continue;
+      let date = `${m}-${String(Math.min(payDay, daysIn(m))).padStart(2, '0')}`; if (date <= start) date = addDays(start, 1);
+      put(date, amt, 'Instructor pay', 'instructors');
+      if (f.cats.vat && !(m === startM && agg.byMonth[m] && agg.byMonth[m].cats.vat)) put(`${m}-15` > start ? `${m}-15` : addDays(start, 1), f.cats.vat, f.cats.vat < 0 ? 'VAT payment' : 'VAT refund', 'vat');
+    }
+    // agreed rentals, tenants, events, open bills, the plan
+    for (const e of live(state.events || {})) {
+      for (const pay of e.payments || []) put(pay.due, pay.amount, (e.title || 'Room rental'), 'rental_in');
+      if (evTag(e) && e.date) { const b = eventBudget(state, e, fc.feeRatio); put(e.date, b.extra - b.catering - b.other, e.title + ' (event costs)', 'events_out'); }
+    }
+    for (const t of live(state.tenants || {})) for (const [due, amt] of tenantSchedule(state, t, agg)) put(due, amt, t.name + ' rent', 'rental_in');
+    for (const b of live(state.bills || {})) if (!b.paidOn) put(b.due && b.due > start ? b.due : addDays(start, 1), b.dir === 'in' ? b.amount : -b.amount, (b.dir === 'in' ? '' : 'Invoice: ') + b.party, b.cat);
+    for (const x of planDated(state, opts)) put(x.date, x.amount, x.label, x.cat);
+    // every day: Eversports payouts at the current pace, its fee, and the small running costs
+    const varDay = VARIABLE.reduce((a, k) => a + avg(ref.map((m) => m.cats[k] || 0)), 0) / 30.4 + ['terminal', 'other_in'].reduce((a, k) => a + avg(ref.map((m) => m.cats[k] || 0)), 0) / 30.4;
+    const salesDay = fc.daily * fc.payoutRatio, feeDay = fc.daily * fc.feeRatio;
+    let bal = agg.cash, low = { date: start, bal }, firstNeg = null;
+    const weeks = []; let w = null;
+    for (let d = addDays(start, 1); d <= end; d = addDays(d, 1)) {
+      const wd = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
+      if (!w || wd === 0) { w = { from: d, to: d, start: bal, in: 0, out: 0, items: [] }; weeks.push(w); }
+      const day = items.filter((x) => x.date === d);
+      const flow = [salesDay, feeDay, varDay, ...day.map((x) => x.amount)];
+      for (const v of flow) { if (v > 0) w.in += v; else w.out += v; bal += v; }
+      w.items.push(...day); w.to = d; w.end = bal;
+      if (bal < low.bal) low = { date: d, bal };
+      if (bal < 0 && !firstNeg) firstNeg = d;
+    }
+    return { start, cash: agg.cash, end, weeks, low, firstNeg, salesDay, feeDay, varDay, payDay, fc, items };
+  }
+  // a normal month, as things run now (not a past month with late or double payments)
+  function normalMonth(state, agg, opts = {}) {
+    const fc = forecast(state, agg, 3, opts);
+    const ref = lastFullMonths(agg, 3);
+    const per = (r) => (r.every ? r.amount / r.every : r.amount);
+    const fixed = {}; for (const r of fc.recurring) fixed[r.cat] = (fixed[r.cat] || 0) + per(r);
+    const salesGross = fc.daily * 30.4;
+    const ins = avg(fc.months.map((f) => (f.cats.instructors || 0) + (f.cats.payroll || 0)));
+    const rentals = avg(fc.months.map((f) => f.cats.rental_in || 0));
+    const variable = VARIABLE.reduce((a, k) => a + avg(ref.map((m) => m.cats[k] || 0)), 0) + avg(ref.map((m) => (m.cats.other_in || 0) + (m.cats.terminal || 0)));
+    const vt = vatTable(state, agg, null).filter((r) => !r.fc).slice(-3);
+    const vat = vt.length ? -Math.max(0, avg(vt.map((r) => r.pay))) : 0;
+    // plan effects per month (from the plan items that run for months)
+    let planMonthly = 0;
+    for (const a of live(state.actions || {})) if (actCounts(a, opts)) { if (a.kind === 'lead' && +a.monthly) planMonthly += Math.abs(+a.monthly); else if ((a.type === 'pause' || a.type === 'saving') && +a.amount) planMonthly += Math.abs(+a.amount); }
+    const rows = {
+      sales: salesGross * fc.payoutRatio, rentals, other: variable > 0 ? 0 : 0,
+      rent: fixed.rent || 0, loan: fixed.loan_repay || 0, instructors: ins, platform: salesGross * fc.feeRatio,
+      fixedOther: Object.entries(fixed).filter(([k]) => !['rent', 'loan_repay'].includes(k)).reduce((a, [, v]) => a + v, 0),
+      variable, vat,
+    };
+    const result = rows.sales + rows.rentals + rows.rent + rows.loan + rows.instructors + rows.platform + rows.fixedOther + rows.variable + rows.vat;
+    // gross sales needed to break even, incl. the loan: each extra euro of sales keeps payout + fee − VAT(1/6)
+    const keep = fc.payoutRatio + fc.feeRatio - 1 / 6;
+    const breakEven = keep > 0 ? salesGross + Math.max(0, -(result + (opts.withPlan ? planMonthly : 0))) / keep : null;
+    return { salesGross, rows, result, planMonthly, breakEven, keep, fc };
+  }
+
+  function forecast(state, agg, n = 3, opts = {}) {
     const ref = lastFullMonths(agg, 3);
     const ratio = onCostRatio(agg);
     const rec = recurring(state, agg);
@@ -1367,7 +1498,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       + live(state.vouchers).filter((x) => x.date > t42 && x.date <= sEnd).reduce((a, x) => a + x.gross, 0);
     const daily = s42 / 42;
     const payoutRatio = (() => { const sg = ref.reduce((a, m) => a + m.sales.gross, 0), po = ref.reduce((a, m) => a + (m.cats.sales || 0), 0); return sg > 0 && po > 0 ? Math.min(1.1, Math.max(0.85, po / sg)) : 0.97; })();
-    const feeRatio = (() => { const sg = ref.reduce((a, m) => a + m.sales.gross, 0), f = ref.reduce((a, m) => a + (m.cats.platform || 0), 0); return sg > 0 ? f / sg : -0.06; })();
+    const feeRatio = (() => { const sg = ref.reduce((a, m) => a + m.sales.gross, 0), f = ref.reduce((a, m) => a + (m.cats.platform || 0), 0); return sg > 0 ? Math.max(-0.2, Math.min(0, f / sg)) : -0.06; })(); // a fee, never income
     const avgCat = {}; for (const k of [...VARIABLE, 'terminal', 'other_in']) avgCat[k] = avg(ref.map((m) => m.cats[k] || 0));
     avgCat.accounting = avg(lastFullMonths(agg, 6).map((m) => m.cats.accounting || 0));
     const insSum = ref.reduce((a, m) => a + (m.cats.instructors || 0), 0), paySum = ref.reduce((a, m) => a + (m.cats.payroll || 0), 0);
@@ -1427,6 +1558,8 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         const dm = b.due && mk(b.due) > startM ? mk(b.due) : startM;
         if (dm === m) add(b.cat || (b.dir === 'in' ? 'other_in' : 'other_out'), b.dir === 'in' ? b.amount : -b.amount);
       }
+      // action plan: what's agreed (and, in the "if it works out" view, what's being talked about)
+      for (const x of planDated(state, opts)) if (mk(x.date) === m && x.date > last) add(x.cat, x.amount);
       cats._salesGross = salesGross;
       fcCatsBy[m] = cats;
       // VAT for the month before last
@@ -1646,6 +1779,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     if (p.address && !st.address) st.address = p.address;
     if (p.logo) st.logo = p.logo;
     for (const rx of p.dropEvents || []) { const r = new RegExp(rx, 'i'); for (const e of live(state.events)) if (e.kind !== 'rental' && !/^e-/.test(e.id) && r.test(e.title) && !(e.budget && e.budget.price)) { e.deleted = true; e.updatedAt = now(); } }
+    for (const a of p.actions || []) if (!state.actions[a.id]) state.actions[a.id] = Object.assign({ updatedAt: now() }, a);
     for (const t of p.tenants || []) if (!state.tenants[t.id]) state.tenants[t.id] = Object.assign({ updatedAt: now() }, t);
     for (const u of p.tenantsSet || []) { const t = state.tenants[u.id] || (state.tenants[u.id] = { id: u.id }); Object.assign(t, u.set, { deleted: false, updatedAt: now() }); }
     for (const b of p.bills || []) if (!state.bills[b.id]) state.bills[b.id] = Object.assign({ updatedAt: now(), created: new Date().toISOString().slice(0, 10) }, b);
@@ -1672,7 +1806,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return { burn, pace, fixed, runway, buffer: fixed * (state.settings.bufferMonths || 3), ref, fc };
   }
 
-  G.LL = { APP_VERSION, SCHEMA, CATS, GROUPS, BUILTIN_RULES, PRODUCT_GROUPS, defaultState, migrate, categorize, serviceMonth, importBank, importSales, importVouchers, importClasses, aggregate, forecast, keyFigures, trialConversion, insights, growthSnapshot, eventIdeas, adsSummary, applyPatch, paidIn, COLLS, prepaid, vatTable, eventBudget, foundEvents, tenantStatus, tenantSchedule, tenantDue, matchBills, onCostRatio, lastFullMonths, productGroup, findInstructor, ensureInstructor, trainerName, addMonths, monthRange, mk, live, slug, hash };
+  G.LL = { APP_VERSION, SCHEMA, CATS, GROUPS, BUILTIN_RULES, PRODUCT_GROUPS, defaultState, migrate, categorize, serviceMonth, importBank, importSales, importVouchers, importClasses, aggregate, forecast, keyFigures, trialConversion, insights, growthSnapshot, eventIdeas, adsSummary, applyPatch, paidIn, COLLS, prepaid, vatTable, planDated, cashDays, normalMonth, ACT_ON, ACT_MAYBE, eventBudget, foundEvents, tenantStatus, tenantSchedule, tenantDue, matchBills, onCostRatio, lastFullMonths, productGroup, findInstructor, ensureInstructor, trainerName, addMonths, monthRange, mk, live, slug, hash };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -2601,7 +2735,7 @@ function createAvailabilityForm() {
     setup: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="9" cy="7" r="2" fill="var(--bg)" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="2" fill="var(--bg)" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="17" r="2" fill="var(--bg)" stroke="currentColor" stroke-width="1.8"/></svg>',
   };
   const SECTIONS = [
-    { k: 'business', label: 'Business', pages: [['overview', 'Overview'], ['cashflow', 'Cash flow'], ['tx', 'Transactions']] },
+    { k: 'business', label: 'Business', pages: [['overview', 'Overview'], ['plan', 'Action plan'], ['cashflow', 'Cash flow'], ['tx', 'Transactions']] },
     { k: 'growth', label: 'Growth', pages: [['growth', 'Clients'], ['sales', 'Sales']] },
     { k: 'planning', label: 'Planning', pages: [['schedule', 'Schedule'], ['events', 'Events'], ['team', 'Team']] },
     { k: 'setup', label: 'Setup', pages: [['import', 'Import'], ['settings', 'Settings'], ['help', 'Help']] },
@@ -2631,7 +2765,7 @@ function createAvailabilityForm() {
     $('#secnav').innerHTML = SECTIONS.map((x) => `<button class="sec${x.k === sec.k ? ' on' : ''}" data-act="section" data-v="${x.k}">${ICONS[x.k]}<span>${x.label}</span>${x.k === 'business' && unsorted().length ? '<i class="sdot"></i>' : ''}</button>`).join('');
     $('#nav').innerHTML = sec.pages.map(([k, l]) => `<button class="tab${ui.page === k ? ' on' : ''}" data-act="page" data-v="${k}">${l}${k === 'tx' && unsorted().length ? ` <span class="dot">${unsorted().length}</span>` : ''}</button>`).join('');
     const empty = !Object.keys(state.bank).length && !Object.keys(state.sales).length;
-    const views = { overview: viewOverview, cashflow: viewCashflow, sales: viewSales, growth: viewGrowth, events: viewEvents, team: viewTeam, schedule: viewSchedule, tx: viewTx, import: viewImport, settings: viewSettings, help: viewHelp };
+    const views = { plan: viewPlan, overview: viewOverview, cashflow: viewCashflow, sales: viewSales, growth: viewGrowth, events: viewEvents, team: viewTeam, schedule: viewSchedule, tx: viewTx, import: viewImport, settings: viewSettings, help: viewHelp };
     const v = empty && !['import', 'settings', 'help', 'schedule', 'events'].includes(ui.page) ? viewWelcome() : (views[ui.page] || viewOverview)();
     $('#main').innerHTML = v + `<div class="arrange-foot">${ui.arrange ? '<button class="btn sm primary" data-act="arrange">Done arranging</button> <button class="btn sm ghost" data-act="arrangeReset">Reset order</button>' : '<button class="btn sm ghost" data-act="arrange">Arrange boxes</button>'}</div>`;
     decorateBoxes();
@@ -2688,6 +2822,166 @@ function createAvailabilityForm() {
   }
 
   // ---------- Overview ----------
+  // ---------- Action plan ----------
+  const OWNERS = [['', 'Who?'], ['annia', 'Annia'], ['barbara', 'Barbara'], ['both', 'Both']];
+  const ST_MOVE = [['todo', 'Not asked yet'], ['asked', 'Asked / in talks'], ['agreed', 'Agreed'], ['done', 'Done'], ['no', "Didn't work"]];
+  const ST_TASK = [['todo', 'To do'], ['doing', 'Doing'], ['done', 'Done'], ['no', 'Skipped']];
+  const ST_LEAD = [['idea', 'Idea'], ['talking', 'Talking'], ['agreed', 'Agreed'], ['lost', 'Lost']];
+  function actRec(key, def) { const r = state.actions['s-' + key]; return Object.assign({ id: 's-' + key, step: key, status: 'todo' }, def, r && !r.deleted ? r : {}); }
+  function planCtx() {
+    const cd = LL.cashDays(state, agg, {}), cdS = LL.cashDays(state, agg, { scenario: true }), cd0 = LL.cashDays(state, agg, { none: true });
+    const nm = LL.normalMonth(state, agg, { none: true }), nmA = LL.normalMonth(state, agg, {}), nmS = LL.normalMonth(state, agg, { scenario: true });
+    const fc = cd.fc, rec = fc.recurring;
+    const rent = rec.find((r) => r.cat === 'rent'), loan = rec.find((r) => r.cat === 'loan_repay');
+    const firstOf = (list, kind, neg) => list.find((x) => x.kind === kind && (!neg || x.amount < 0));
+    return { cd, cdS, cd0, nm, nmA, nmS, fc, rent, loan, nextRent: firstOf(cd0.items, 'rent'), nextLoan: firstOf(cd0.items, 'loan_repay'), nextVat: firstOf(cd0.items, 'vat', true) };
+  }
+  function planSteps(c) {
+    const t = today(), cur = LL.mk(t), next = LL.addMonths(cur, 1);
+    const rentAmt = c.rent ? -c.rent.amount : 0, loanAmt = c.loan ? -c.loan.amount : 0;
+    const steps = [];
+    // --- now ---
+    if (rentAmt) steps.push({ key: 'prisma', when: 'now', kind: 'move', type: 'defer', cat: 'rent', title: 'Talk to Prisma before the rent is due',
+      def: { amount: Math.round(rentAmt / 2 / 100) * 100, from: c.nextRent ? c.nextRent.date : `${next}-01`, to: `${LL.addMonths(next, 1)}-28` },
+      fields: [['amount', 'Amount moved €'], ['from', 'Instead of'], ['to', 'New date']],
+      why: `Rent is ${eur(rentAmt)} a month${c.nextRent ? (/not paid/.test(c.nextRent.label) ? `; last month's rent isn't in the imported bank data yet (if it's paid, import the statement)` : `; the next one is due around <b>${dmy(c.nextRent.date)}</b>`) : ''}. Call Jakob <b>before</b> it's due, not after: explain the Brunos exit and ask to pay part now and the rest later (or in two instalments). A landlord prefers a clear plan to a missed payment. Put what he agrees here.`,
+      effect: 'moves money to a later date' });
+    if (loanAmt) steps.push({ key: 'loan', when: 'now', kind: 'move', type: 'pause', cat: 'loan_repay', title: 'Ask Erste to pause the loan repayments',
+      def: { amount: Math.round(loanAmt), from: c.nextLoan ? c.nextLoan.date : `${next}-01`, months: 6 },
+      fields: [['amount', 'Less per month €'], ['from', 'From'], ['months', 'Months']],
+      why: `${eur(loanAmt)} a month goes to the loan, your biggest cost after rent. Ask Erste for a repayment pause (<i>Tilgungsaussetzung</i>) for 6 months; interest usually still has to be paid, so enter what they actually offer. Also ask whether the credit line has room left.`,
+      effect: `up to +${eur(loanAmt)} a month` });
+    const br = LL.live(state.tenants).find((x) => /brunos/i.test(x.name));
+    if (br) { const st = LL.tenantStatus(state, br, t); const got = LL.tenantStatus(state, Object.assign({}, br, { from: `${cur}-01`, monthly: 1 }), t).received;
+      steps.push({ key: 'brunos', when: 'now', kind: 'move', type: 'inflow', cat: 'rental_in', title: 'Settle with Brunos, with a payment date',
+        def: { amount: 600000, from: `${cur}-15` }, fields: [['amount', 'Amount €'], ['from', 'Paid by']],
+        why: `They owe ${eur(st.owed)} for May–November (contract never signed). Your line is €6,000 fixed: get the amount <b>and a date</b> in writing, ideally before mid-month, and keep the equipment decision separate.`,
+        auto: got > 0 ? `✓ ${eur(got)} from them in the bank this month` : '', effect: 'one-off money in' }); }
+    if (c.nextVat) steps.push({ key: 'vat', when: 'now', kind: 'move', type: 'defer', cat: 'vat', title: 'VAT: ask Asontas about a payment plan if needed',
+      def: { amount: Math.round(-c.nextVat.amount / 100) * 100, from: c.nextVat.date, to: `${LL.addMonths(LL.mk(c.nextVat.date), 2)}-15` }, fields: [['amount', 'Amount €'], ['from', 'Due'], ['to', 'Paid by']],
+      why: `The next VAT payment is about <b>${eur(-c.nextVat.amount)}</b> on ${dmy(c.nextVat.date)} (estimate; Cash flow → VAT per month). If the cash isn't there, Asontas can ask the tax office for more time or instalments (<i>Stundung / Ratenzahlung</i>), but only <b>before</b> the due date.`, effect: 'moves money to a later date' });
+    const bridge = actRec('bridge', {});
+    const bridgeOn = LL.ACT_ON.includes(bridge.status) ? Math.abs(+bridge.amount || 0) : 0;
+    const need = Math.max(0, Math.ceil((bridgeOn - c.cd.low.bal + 100000) / 50000) * 50000);
+    steps.push({ key: 'bridge', when: 'now', kind: 'move', type: 'inflow', cat: 'owner', title: 'Only for what is still missing: a short shareholder loan',
+      def: { amount: need, from: c.cd.low.date > t ? addDaysUI(c.cd.low.date, -3) : addDaysUI(t, 3) }, fields: [['amount', 'Amount €'], ['from', 'On']],
+      why: need > 0 ? `With what's agreed so far, cash goes down to <b>${eur(c.cd.low.bal)}</b> around ${dmy(c.cd.low.date)}. To stay at least €1,000 above zero you'd need about <b>${eur(need)}</b> more by then. Only for that gap, and only once steps 1–4 are asked: a short loan from both shareholders (<i>Gesellschafterdarlehen</i>), in writing, paid back when cash allows. Asontas books it.` : 'With what is agreed, cash stays above €1,000 for the next weeks: no shareholder loan needed right now.',
+      effect: need > 0 ? `${eur(need)} suggested` : 'not needed now' });
+    // --- this month ---
+    const vSum = LL.live(state.vouchers).filter((x) => LL.mk(x.date) === cur).reduce((a, x) => a + x.gross, 0);
+    const pSum = LL.live(state.sales).filter((x) => LL.mk(x.date) === cur && /pack|classes|membership|block|karte/i.test(x.product)).reduce((a, x) => a + x.gross, 0);
+    steps.push({ key: 'xmas', when: 'month', kind: 'task', title: 'Bring cash in now: vouchers & a Christmas pack',
+      why: `December is voucher month, and prepaid packs bring January's money in now. Push gift vouchers (Instagram, newsletter, reception), and a limited <i>Christmas 10-pack</i> valid until the end of January for existing clients. So far this month (last import): vouchers ${eur(vSum)}, packs & memberships ${eur(pSum)}.`, effect: 'cash this month' });
+    const rentals = LL.live(state.events).filter((e) => e.kind === 'rental');
+    const futurePay = rentals.flatMap((e) => (e.payments || []).filter((p) => p.due >= t).map((p) => ({ e, p })));
+    const leads = LL.live(state.actions).filter((a) => a.kind === 'lead');
+    steps.push({ key: 'room', when: 'month', kind: 'task', title: 'Fill the Movement Room',
+      why: `${futurePay.length ? `Agreed: ${[...new Set(futurePay.map((x) => esc(x.e.title)))].join(', ')}: ${eur(futurePay.reduce((a, x) => a + x.p.amount, 0))} still to come (last payment ${dmy(futurePay[futurePay.length - 1].p.due)}). ` : ''}Keep every interested renter in the list below with a realistic price and status: agreed ones go straight into the forecast. ${leads.length ? `${leads.filter((l) => l.status === 'talking').length} in talks, ${leads.filter((l) => l.status === 'agreed').length} agreed.` : ''}`, effect: 'see the list below' });
+    const jan = LL.live(state.events).filter((e) => e.kind !== 'rental' && e.date && e.date > t && e.date <= `${LL.addMonths(cur, 2)}-31`);
+    steps.push({ key: 'event', when: 'month', kind: 'task', title: 'Plan the next events with a budget',
+      why: jan.length ? jan.map((e) => { const b = LL.eventBudget(state, e, c.fc.feeRatio); return `<b>${esc(e.title)}</b> (${dmy(e.date)}): ${b.tickets || b.costs ? `expected ${eurS(b.result)}${b.breakEven !== null && b.price ? `, break-even at ${b.breakEven} people` : ''}` : 'no budget yet'}`; }).join('<br>') + '<br>Sell tickets early: money in before the event, not after.' : 'Add the January event in Planning → Events with price, people and costs; the result goes into the forecast.', effect: jan.length ? `${jan.length} planned` : '' });
+    const ref = LL.lastFullMonths(agg, 1)[0];
+    const insLast = ref ? -((ref.cats.instructors || 0) + (ref.cats.payroll || 0)) : 0;
+    steps.push({ key: 'instructors', when: 'month', kind: 'move', type: 'saving', cat: 'instructors', title: 'Fewer paid classes',
+      def: { amount: 100000, from: `${next}-15`, months: 12 }, fields: [['amount', 'Saving per month €'], ['from', 'From'], ['months', 'Months']],
+      why: `Paid instructors cost ${eur(insLast)} in ${ref ? mName(ref.m) : 'the last month'} incl. social security. Moving classes to unpaid instructors, and cutting the emptiest slots (Growth → Clients → How full classes are), lowers this. Only mark it <i>Agreed</i> once next month's schedule really has fewer paid classes; Planning → Team shows the result.`, effect: 'per month' });
+    // --- 90 days ---
+    const nmx = c.nm;
+    steps.push({ key: 'sales', when: 'later', kind: 'task', title: 'Sales to break even',
+      why: nmx.breakEven ? `At the current pace sales are about <b>${eur(nmx.salesGross)}</b> a month. To cover everything incl. the loan without help you need about <b>${eur(nmx.breakEven)}</b> (each extra euro of sales keeps about ${Math.round(nmx.keep * 100)} cents after Eversports and VAT). Focus: trials → packs within 10 days, win-back list, memberships for regulars (Growth → Clients).` : '', effect: nmx.breakEven ? `${eur(nmx.breakEven - nmx.salesGross)} a month more` : '' });
+    const top = c.fc.recurring.filter((r) => !['rent', 'loan_repay'].includes(r.cat)).map((r) => ({ r, m: r.every ? r.amount / r.every : r.amount })).sort((a, b) => a.m - b.m).slice(0, 5);
+    steps.push({ key: 'costs', when: 'later', kind: 'task', title: 'Check the running costs',
+      why: `Biggest regular costs besides rent and loan: ${top.map((x) => `${esc((CATS[x.r.cat] || {}).label)} (${esc(x.r.party.slice(0, 22))}) ${eur(-x.m)}/month`).join(' · ')}. Ask Eversports about a cheaper plan, cancel unused software, compare insurance.`, effect: '' });
+    const att = ref ? LL.live(state.classes).filter((x) => LL.mk(x.date) === ref.m && !x.cancelled).reduce((a, x) => a + (x.registered || 0), 0) : 0;
+    const perVisit = ref && att ? ref.sales.gross / att : 0;
+    steps.push({ key: 'platforms', when: 'later', kind: 'task', title: 'Platforms like MyClubs for empty slots only',
+      why: `Only for slots that stay empty anyway. Your clients pay about <b>${perVisit ? eur(perVisit) : '—'}</b> per visit (${ref ? mName(ref.m) : ''}); a platform pays less, so never open your busy evening slots to them.`, effect: '' });
+    steps.push({ key: 'reserve', when: 'later', kind: 'task', title: 'Once it turns positive: build a reserve',
+      why: 'First pay back what was moved (rent, VAT, shareholder loan), then keep at least one month of costs on the account before anything else.', effect: '' });
+    return steps;
+  }
+  const addDaysUI = (iso, n) => new Date(new Date(iso + 'T12:00:00').getTime() + n * 864e5).toISOString().slice(0, 10);
+  function stepCard(step, n) {
+    const r = actRec(step.key, Object.assign({ kind: 'move', type: step.type, cat: step.cat, title: step.title }, step.def || {}));
+    const sts = step.kind === 'move' ? ST_MOVE : ST_TASK;
+    const def = esc(JSON.stringify(Object.assign({ type: step.type, cat: step.cat, title: step.title }, step.def || {})));
+    const fld = ([f, l]) => { const v = r[f]; const input = f === 'amount' ? `<input class="in num" inputmode="decimal" value="${money2(Math.abs(+v || 0))}" data-act="actSet" data-f="amount">` : f === 'months' ? `<input class="in num" inputmode="numeric" value="${v || ''}" data-act="actSet" data-f="months">` : `<input class="in" type="date" value="${v || ''}" data-act="actSet" data-f="${f}">`; return `<label class="fld">${l}${input}</label>`; };
+    return `<div class="step st-${r.status}" data-sid="${r.id}" data-def="${def}">
+      <div class="stephead"><span class="stepn">${n}</span><div class="stept"><b>${step.title}</b>${step.effect ? `<span class="small muted">${step.effect}</span>` : ''}</div>
+        <div class="stepsel"><select class="in" data-act="actSet" data-f="status" aria-label="Status">${sts.map(([k, l]) => `<option value="${k}"${r.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select><select class="in" data-act="actSet" data-f="owner" aria-label="Who">${OWNERS.map(([k, l]) => `<option value="${k}"${(r.owner || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
+      <p class="why">${step.why}</p>
+      ${step.fields ? `<div class="stepf">${step.fields.map(fld).join('')}</div>${step.kind === 'move' ? `<p class="small muted">${LL.ACT_ON.includes(r.status) ? '✓ In the forecast.' : r.status === 'asked' ? 'Counts in the “if it works out” view only.' : 'Not in the forecast until it is agreed.'}</p>` : ''}` : ''}
+      ${step.auto ? `<p class="small okc">${step.auto}</p>` : ''}
+      <label class="fld note"><input class="in" placeholder="Note (what was said, next step)" value="${esc(r.note || '')}" data-act="actSet" data-f="note"></label>
+    </div>`;
+  }
+  function weekTable(cd) {
+    const big = (w) => w.items.filter((x) => Math.abs(x.amount) >= 30000).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 3).map((x) => `${esc(x.label)} ${x.amount > 0 ? '+' : '−'}${eur(Math.abs(x.amount)).replace('€ ', '€')}`).join(' · ');
+    return `<div class="tablewrap"><table class="t weeks"><thead><tr><th>Week</th><th class="r">In</th><th class="r">Out</th><th class="r">Cash at end</th><th class="hide-sm">Big items</th></tr></thead><tbody>
+      ${cd.weeks.map((w) => `<tr class="${w.end < 0 ? 'negrow' : ''}${w.from <= cd.low.date && cd.low.date <= w.to ? ' lowrow' : ''}"><td class="nw">${+w.from.slice(8, 10)}.${+w.from.slice(5, 7)}.–${+w.to.slice(8, 10)}.${+w.to.slice(5, 7)}.</td><td class="r">${eur(w.in)}</td><td class="r">${eur(w.out)}</td><td class="r b ${w.end < 0 ? 'negc' : ''}">${eur(w.end)}</td><td class="hide-sm small muted">${big(w)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  }
+  function viewPlan() {
+    const c = planCtx(), t = today();
+    const view = ui.planView === 'maybe' ? c.cdS : c.cd;
+    const stale = c.cd.start < addDaysUI(t, -7);
+    const steps = planSteps(c);
+    let n = 0;
+    const group = (w, title, sub) => { const list = steps.filter((x) => x.when === w); return list.length ? `<div class="card" data-box="plan-${w}"><h2>${title}</h2><p class="muted small">${sub}</p><div class="steps">${list.map((x) => stepCard(x, ++n)).join('')}</div></div>` : ''; };
+    const R = c.nm.rows;
+    const lines = [['Eversports payouts (sales)', R.sales], ['Room rentals & tenants', R.rentals], ['Rent', R.rent], ['Loan repayment', R.loan], ['Instructors incl. social security', R.instructors], ['Eversports fees', R.platform], ['Other regular costs', R.fixedOther], ['Small running costs (average)', R.variable], ['VAT (net, average)', R.vat]];
+    const leads = LL.live(state.actions).filter((a) => a.kind === 'lead').sort((a, b) => ['agreed', 'talking', 'idea', 'lost'].indexOf(a.status) - ['agreed', 'talking', 'idea', 'lost'].indexOf(b.status));
+    const lowS = c.cdS.low;
+    return `${stale ? `<div class="card attn"><b>The bank data ends on ${dmy(c.cd.start)}.</b> Import the latest George statement (or a CSV export of the last days) so this plan starts from today's real cash. Payments since then, like rent paid late, aren't known yet.</div>` : ''}
+    <div class="tiles">
+      <div class="tile hero"><div class="label">Cash on ${dmy(c.cd.start)}${help('Account balance on the last day of the imported bank statements.')}</div><div class="big">${eur(c.cd.cash)}</div><div class="sub">last bank data</div></div>
+      <div class="tile"><div class="label">Lowest point, 10 weeks${help('Day by day: Eversports payouts at the pace of the last 6 weeks, rent, loan, instructors, VAT, open invoices, rentals and events on their dates, plus every plan step marked Agreed or Done.')}</div><div class="big ${c.cd.low.bal < 0 ? 'negc' : ''}">${eur(c.cd.low.bal)}</div><div class="sub">around ${dmy(c.cd.low.date)}${lowS.bal !== c.cd.low.bal ? ` · if talks work out ${eur(lowS.bal)}` : ''}</div></div>
+      <div class="tile"><div class="label">Normal month${help('A month as things run now, incl. the loan: sales at the current pace, rent, loan, instructors, Eversports, other regular costs and VAT. Without one-offs and without the plan.')}</div><div class="big ${c.nm.result < 0 ? 'negc' : 'okc'}">${eurS(c.nm.result)}</div><div class="sub">with agreed steps ${eurS(c.nm.result + c.nmA.planMonthly)}</div></div>
+      <div class="tile"><div class="label">Sales to break even${help('Gross sales a month (incl. VAT) needed so a normal month covers everything incl. the loan, without the plan steps.')}</div><div class="big">${c.nm.breakEven ? eur(c.nm.breakEven) : '—'}</div><div class="sub">now ≈ ${eur(c.nm.salesGross)} a month</div></div>
+    </div>
+    ${c.cd.low.bal < 0 ? `<div class="card legal"><b>Important.</b> A short squeeze happens to many young businesses. But if the company can't pay bills that are due for longer, Austrian law gives the managing directors of a GmbH clear duties and deadlines. Talk to Asontas (or a lawyer) <b>this week</b>, show them this page, and decide together. Asking early keeps every option open.</div>` : ''}
+    <div class="card" data-box="plan-weeks"><div class="row between wrap"><h2>The next 10 weeks${help('Each week: what comes in, what goes out, and the cash at the end of the week. Red = below zero. Updates with every import and every plan step you mark as agreed.')}</h2>
+      <div class="chips"><button class="chip${ui.planView !== 'maybe' ? ' on' : ''}" data-act="planView" data-v="">What's agreed</button><button class="chip${ui.planView === 'maybe' ? ' on' : ''}" data-act="planView" data-v="maybe">If talks work out</button></div></div>
+      ${weekTable(view)}
+      <p class="muted small">Starts from the bank balance on ${dmy(view.start)}. Every day: Eversports payouts ${eur(view.salesDay)}, small costs ${eur(-view.varDay)}. Instructors on the ${view.payDay}th, VAT on the 15th.</p></div>
+    ${group('now', 'This week: get through December', 'In this order. Ask before things are due. Each step you mark as <i>Agreed</i> moves the numbers above.')}
+    ${group('month', 'This month: more money in, less out', 'These change the normal month, not just the next weeks.')}
+    <div class="card" data-box="plan-leads"><div class="row between wrap"><h2>Room & event leads${help('Everyone interested in renting the Movement Room or the studio, and paid partnerships. Agreed ones go into the forecast with their monthly amount or one-off payment.')}</h2><button class="btn sm primary" data-act="newLead">+ Add lead</button></div>
+      ${leads.length ? leads.map((l) => `<button class="omrow" data-act="editLead" data-id="${l.id}"><span><b>${esc(l.title || 'Lead')}</b><br><span class="small muted">${ST_LEAD.find((x) => x[0] === l.status)[1]}${l.from ? ' · from ' + dmy(l.from) : ''}${+l.months ? ` · ${l.months} months` : ''}${l.note ? ' · ' + esc(l.note) : ''}</span></span><span class="b ${l.status === 'agreed' ? 'okc' : l.status === 'lost' ? 'muted' : ''}">${+l.monthly ? eur(+l.monthly) + '/month' : ''}${+l.oneOff ? (+l.monthly ? ' + ' : '') + eur(+l.oneOff) : ''}${!+l.monthly && !+l.oneOff ? '<span class="warnc small">add amount</span>' : ''}</span></button>`).join('') : '<p class="muted small">No leads yet. Add everyone who asked about the room, even if it is only an idea.</p>'}
+    </div>
+    <div class="card" data-box="plan-month"><h2>A normal month${help('How a normal month looks right now, and with the plan steps. One-off payments (old invoices, Brunos settlement) are left out here; they are in the weekly view above.')}</h2>
+      <div class="tablewrap"><table class="t"><thead><tr><th></th><th class="r">Now</th><th class="r">With agreed steps</th><th class="r hide-sm">If talks work out</th></tr></thead><tbody>
+      ${lines.map(([l, v]) => `<tr><td>${l}</td><td class="r">${eur(v)}</td><td class="r">${eur(v)}</td><td class="r hide-sm">${eur(v)}</td></tr>`).join('')}
+      <tr><td>Plan steps (rentals, savings, pauses)</td><td class="r">—</td><td class="r okc">${c.nmA.planMonthly ? '+' + eur(c.nmA.planMonthly) : '—'}</td><td class="r hide-sm okc">${c.nmS.planMonthly ? '+' + eur(c.nmS.planMonthly) : '—'}</td></tr>
+      <tr class="sum"><td><b>Result per month</b></td><td class="r b ${c.nm.result < 0 ? 'negc' : 'okc'}">${eurS(c.nm.result)}</td><td class="r b ${c.nm.result + c.nmA.planMonthly < 0 ? 'negc' : 'okc'}">${eurS(c.nm.result + c.nmA.planMonthly)}</td><td class="r b hide-sm ${c.nm.result + c.nmS.planMonthly < 0 ? 'negc' : 'okc'}">${eurS(c.nm.result + c.nmS.planMonthly)}</td></tr>
+      </tbody></table></div>
+      <p class="muted small">Sales at the pace of the last 6 weeks (${eur(c.nm.salesGross)} a month incl. VAT). Rent ${eur(-R.rent)} is the gross amount incl. VAT and Nebenkosten.</p></div>
+    ${group('later', 'Next 3 months: back to a healthy month', 'What decides whether this stays a one-time squeeze.')}
+    <div class="card" data-box="plan-routine"><h2>Every Monday, 15 minutes</h2><ol class="focus"><li>Import last week's bank statement (and Eversports sales).</li><li>Look at the lowest point above: did it move?</li><li>Update the status of each step and lead, with a note.</li><li>Send Barbara the page (<button class="linkish inline" data-act="planReport">Export plan</button>).</li></ol></div>`;
+  }
+  function planReport() {
+    const c = planCtx(), steps = planSteps(c);
+    const name = state.settings.studioName || 'Studio';
+    const stName = (st, r) => ((st.kind === 'move' ? ST_MOVE : ST_TASK).find((x) => x[0] === r.status) || ['', ''])[1];
+    const html = `<div class="rep"><div class="pr-head">${prLogo(name)}<h2>Action plan · ${dmy(today())}</h2><p class="muted small">From Lab Ledger. Bank data until ${dmy(c.cd.start)}.</p></div>
+      <p><b>Cash on ${dmy(c.cd.start)}:</b> ${eur(c.cd.cash)} · <b>Lowest point next 10 weeks:</b> ${eur(c.cd.low.bal)} around ${dmy(c.cd.low.date)} · <b>Normal month incl. loan:</b> ${eurS(c.nm.result)} (with agreed steps ${eurS(c.nm.result + c.nmA.planMonthly)}) · <b>Sales to break even:</b> ${c.nm.breakEven ? eur(c.nm.breakEven) : '—'} (now ${eur(c.nm.salesGross)})</p>
+      <h3>Next 10 weeks (what's agreed)</h3>${weekTable(c.cd)}
+      <h3>Steps</h3><table><thead><tr><th>#</th><th>Step</th><th>Status</th><th>Who</th><th>Note</th></tr></thead><tbody>${steps.map((st, i) => { const r = actRec(st.key, {}); return `<tr><td>${i + 1}</td><td>${st.title}</td><td>${stName(st, r)}</td><td>${(OWNERS.find((o) => o[0] === (r.owner || '')) || ['', ''])[1].replace('Who?', '')}</td><td>${esc(r.note || '')}</td></tr>`; }).join('')}</tbody></table>
+      <h3>Leads</h3><table><tbody>${LL.live(state.actions).filter((a) => a.kind === 'lead').map((l) => `<tr><td>${esc(l.title)}</td><td>${ST_LEAD.find((x) => x[0] === l.status)[1]}</td><td class="r">${+l.monthly ? eur(+l.monthly) + '/month' : ''} ${+l.oneOff ? eur(+l.oneOff) : ''}</td></tr>`).join('') || '<tr><td>—</td></tr>'}</tbody></table></div>`;
+    const box = $('#print'); box.hidden = false; box.innerHTML = `<div class="pr-bar"><button class="btn primary" data-act="printPlan">Print / save as PDF</button><button class="btn ghost" data-act="closePlan">Close</button></div><div class="pr-body">${html}</div>`;
+    document.body.classList.add('printing'); window.scrollTo(0, 0);
+  }
+  function leadEditor(l) {
+    const isNew = !l; l = l || { title: '', status: 'talking', monthly: 0, oneOff: 0, from: '', months: '', note: '', cat: 'rental_in' };
+    return `<h2>${isNew ? 'New lead' : esc(l.title)}</h2>
+      <label class="fld">Who / what<input class="in" id="ldTitle" value="${esc(l.title)}" placeholder="e.g. Movement Room – yoga teacher, Tuesdays"></label>
+      <label class="fld">Status<select class="in" id="ldStatus">${ST_LEAD.map(([k, v]) => `<option value="${k}"${l.status === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <div class="row gap"><label class="fld grow">Per month €<input class="in" id="ldMonthly" inputmode="decimal" value="${money2(+l.monthly)}"></label><label class="fld grow">One-off €<input class="in" id="ldOne" inputmode="decimal" value="${money2(+l.oneOff)}"></label></div>
+      <div class="row gap"><label class="fld grow">Starts / paid on<input class="in" type="date" id="ldFrom" value="${l.from || ''}"></label><label class="fld grow">For how many months<input class="in" id="ldMonths" inputmode="numeric" value="${l.months || ''}" placeholder="12"></label></div>
+      <label class="fld">Note<input class="in" id="ldNote" value="${esc(l.note || '')}" placeholder="e.g. wants 2 mornings a week, decides by 15.12."></label>
+      <p class="muted small">Agreed leads with a start date go into the forecast. “Talking” ones only count in the “if talks work out” view.</p>
+      <div class="row between wrap mt">${isNew ? '<span></span>' : `<button class="btn ghost danger" data-act="delLead" data-id="${l.id}">Delete</button>`}<div class="row gap"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="saveLead" data-id="${isNew ? '' : l.id}">Save</button></div></div>`;
+  }
   function viewOverview() {
     const kf = LL.keyFigures(state, agg);
     const fc = kf.fc;
@@ -3830,6 +4124,10 @@ function createAvailabilityForm() {
       <p>For this page, export two extra files from Eversports once a month (Products → Analysis → Export activity & booking data; Analytics → Reports → Customers with bookings) and drop them into Import. The <b>win-back list</b> shows people with 2+ visits who haven't booked this month. Email only those with newsletter consent; reach the others personally.</p>
       <p><b>Ads</b> come from the Meta report by age and gender: spend, clicks, how many clicks actually load the page, and how much went outside your main audience (women 25–54).</p>
       <p><b>Export report</b> (top of the page): last month's report with the short version, the money, the numbers to watch and what to do next. Print it or save it as PDF.</p>`)}
+    ${sec('plan', 'Action plan: getting through a tight month', `<p><b>Business → Action plan</b> starts from the cash on the last day of your bank data and goes day by day through the next 10 weeks: Eversports payouts at the current pace, rent, loan, instructors and VAT on their usual days, open invoices, rentals, events, and every plan step you mark as <i>Agreed</i> or <i>Done</i>. Rent or loan that should have gone out but isn't in the bank yet is counted as due now.</p>
+      <p><b>Steps</b> come in order: what to ask this week (landlord, bank, Brunos, VAT, a shareholder loan only for what's still missing), what changes the month (cash from vouchers and packs, the Movement Room, events, fewer paid classes), and the next 3 months. Each step has a status, who does it and a note. Steps that move money (a later rent date, a loan pause, a payment in) have amounts and dates: once <i>Agreed</i> they go into the forecast; <i>Asked</i> only counts in the “if talks work out” view.</p>
+      <p><b>Leads</b>: everyone interested in the room or a partnership, with price and status. Agreed leads with a start date count in the forecast.</p>
+      <p>Everything recalculates with each import. <i>Export plan</i> makes a PDF for Barbara or the bank.</p>`)}
     ${sec('open', 'Open money: invoices and tenants', `<p><b>Overview → Open money</b> lists invoices you still have to pay (<i>+ Invoice to pay</i>) and money others owe you. Each open invoice goes into the forecast in the month it is due. When the payment appears in an imported bank statement (same amount, matching name) it is ticked off automatically; you can also mark it paid by hand.</p>
       <p><b>Tenants</b> (Settings → Tenants): monthly rent, since when it is due, when regular payments start, and how the back rent is paid (in one go or in instalments). Until it is paid, the rent owed shows in Open money and as a grey line at the bottom of Cash flow. It goes into the forecast once a payment date is set. If a tenant leaves, set <i>Rent ends on</i>; if the open rent won't be paid, tick <i>written off</i>: it then leaves Open money, Cash flow and the forecast, and stays in Settings as a record.</p>`)}
     ${sec('team', 'Instructors: paid, unpaid, invoices', `<p>In <b>Settings → Instructors</b> set each person to <i>Paid</i>, <i>Unpaid</i> or <i>Not in tool</i> (hidden from the money, still schedulable). For paid instructors enter the rate per class and the name that appears on the bank statement. <i>Paid from</i> is for someone who starts unpaid and later sends invoices. <b>+ Add instructor</b> adds someone new.</p>`)}
@@ -3855,6 +4153,16 @@ function createAvailabilityForm() {
 
   const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const ACT = {
+    planView: (el) => { ui.planView = el.dataset.v; saveUI(); render(); },
+    planReport: () => planReport(),
+    newLead: () => openModal(leadEditor(null)),
+    editLead: (el) => { const l = state.actions[el.dataset.id]; if (l) openModal(leadEditor(l)); },
+    saveLead: (el) => {
+      const id = el.dataset.id || newId('l'); const l = state.actions[id] || { id, kind: 'lead', cat: 'rental_in' };
+      Object.assign(l, { title: $('#ldTitle').value.trim() || 'Lead', status: $('#ldStatus').value, monthly: money($('#ldMonthly').value), oneOff: money($('#ldOne').value), from: $('#ldFrom').value, months: parseInt($('#ldMonths').value, 10) || '', note: $('#ldNote').value.trim(), updatedAt: Date.now() });
+      state.actions[id] = l; closeModal(); save(); render(); toast(l.status === 'agreed' && !l.from ? 'Saved. Add a start date to put it in the forecast.' : 'Saved.');
+    },
+    delLead: (el) => { const l = state.actions[el.dataset.id]; if (l && confirm('Delete this lead?')) { l.deleted = true; l.updatedAt = Date.now(); closeModal(); save(); render(); } },
     section: (el) => { const sec = SECTIONS.find((x) => x.k === el.dataset.v); const last = (ui.lastPage || {})[sec.k]; ui.page = last && sec.pages.some((p) => p[0] === last) ? last : sec.pages[0][0]; saveUI(); render(); window.scrollTo(0, 0); },
     fold: (el, e) => { if (e && e.target.closest('.q, a, button:not(.foldable)')) return; const id = el.dataset.v; ui.collapsed = ui.collapsed || {}; ui.collapsed[id] = !ui.collapsed[id]; if (!ui.collapsed[id]) delete ui.collapsed[id]; saveUI(); const c = document.querySelector(`[data-cid="${CSS.escape(id)}"]`); if (c) c.classList.toggle('collapsed', !!ui.collapsed[id]); },
     arrange: () => { ui.arrange = !ui.arrange; saveUI(); render(); },
@@ -4046,6 +4354,13 @@ function createAvailabilityForm() {
     },
   };
   const CHANGE = {
+    actSet: (el) => {
+      const box = el.closest('[data-sid]'); if (!box) return;
+      const id = box.dataset.sid, f = el.dataset.f;
+      const r = state.actions[id] || Object.assign({ id, step: id.slice(2), kind: 'move', status: 'todo' }, JSON.parse(box.dataset.def || '{}'));
+      r[f] = f === 'amount' ? money(el.value) : f === 'months' ? parseInt(el.value, 10) || '' : el.value;
+      r.updatedAt = Date.now(); state.actions[id] = r; save(); render();
+    },
     ceType: (el) => {
       const other = el.value === '__other'; $('#ceOtherRow').hidden = !other; if (other) { $('#ceTitle').focus(); return; }
       const r = LLS.roomOf(state, el.value); const rs = $('#ceRoom'); if (r && rs && [...rs.options].some((o) => o.value === r || o.text === r)) rs.value = r;

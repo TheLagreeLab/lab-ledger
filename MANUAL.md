@@ -1,6 +1,6 @@
 # Lab Ledger — manual
 
-*Version 1.7*
+*Version 1.8*
 
 Lab Ledger is the studio's finance tool: cash, monthly results, sales, instructor pay and a 3-month forecast. It is one web page (`index.html`) hosted on GitHub Pages. **The code contains no data.** Your numbers live on each device and travel between devices only as an encrypted file in the studio's GitHub account.
 
@@ -126,6 +126,13 @@ Every bank line gets a category automatically. To change one: **Transactions** �
 ## 6g. New in 1.7
 
 - **Tenants can end**: *Rent ends on* (last day they rent, the last month pro rata) and *They won't pay the open rent (written off)*. A written-off tenant leaves Open money, the Cash flow line and the forecast, and stays in Settings → Tenants as a record with the amount written off.
+
+## 6h. New in 1.8
+
+- **Business → Action plan**: cash day by day for the next 10 weeks from the last bank data (Eversports payouts at the current pace, rent, loan, instructors, VAT, open invoices, rentals, events), the lowest point, a normal month incl. the loan, and the sales needed to break even.
+- **Steps** with status, owner and notes: this week (Prisma, Erste, Brunos, VAT, shareholder loan only for what's left), this month (vouchers & packs, Movement Room, events, fewer paid classes), next 3 months. Steps that move money count in the forecast once *Agreed*; *Asked* only in the “if talks work out” view.
+- **Leads** for the room and partnerships; agreed ones with a start date go into the forecast.
+- **Export plan** (PDF). Everything updates with each import.
 
 ## 7. Updating the app
 
