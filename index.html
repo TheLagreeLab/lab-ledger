@@ -433,7 +433,7 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .gc.open { border-style: dashed; border-color: var(--neg); border-left-style: solid; }
 .gc.open b { color: var(--neg); font-style: italic; font-weight: 500; }
 .gc.conf { box-shadow: 0 0 0 2px var(--warn); }
-.gc.away { box-shadow: 0 0 0 2px var(--neg); } .gc.away b { color: var(--neg); }
+.awdot { font-style: normal; font-size: 10px; font-weight: 600; color: #fff; background: var(--neg); border-radius: 6px; padding: 0 5px; margin-left: 3px; vertical-align: 1px; }
 .gc.ev { background: var(--surface); border-left-style: double; border-left-width: 5px; }
 .gc.ev b { color: var(--accent); }
 .gc:hover { filter: brightness(.97); }
@@ -859,7 +859,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.10';
+  const APP_VERSION = '1.9.11';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -2487,6 +2487,19 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     }
     return [...out].sort();
   }
+  // "Extra dates or classes I can teach": 11.1 6:30 · Mondays 7:40 · 14.1 · Saturdays
+  function parseExtra(text, month) {
+    const out = [];
+    for (const part of String(text || '').split(/[,;\n]+/)) {
+      let p = part.trim().toLowerCase(); if (!p) continue;
+      const tm = p.match(/(\d{1,2}):(\d{2})/); const time = tm ? String(+tm[1]).padStart(2, '0') + ':' + tm[2] : '';
+      if (tm) p = p.replace(tm[0], ' ').trim();
+      const days = []; for (let i = 0; i < 7; i++) if (new RegExp('\\b(' + DAYS[i].toLowerCase().slice(0, 3) + '|' + DAYS_DE[i].slice(0, 2) + ')').test(p)) days.push(i);
+      const dates = days.length ? [] : parseDates(p, month);
+      if (dates.length || days.length) out.push({ dates, days, time });
+    }
+    return out;
+  }
   function dayOfHeader(h) {
     const g = h.match(/\[([^\]]+)\]\s*$/);
     const txt = norm(g ? g[1] : h);
@@ -2501,8 +2514,9 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const k = Object.keys(rows[0]);
     const col = (re) => k.find((x) => re.test(x));
     const nameC = col(/name|instructor|trainer/i), maxC = col(/max|how many|wie viele/i), awayC = col(/away|can'?t|cannot|not available|urlaub|abwesend|nicht/i);
+    const extraC = col(/extra|also teach|zusätzlich|auch unterrichten/i);
     const noteC = col(/note|comment|anmerk|notiz/i), monthC = col(/^\s*(month|monat)\b/i), tsC = col(/timestamp|zeitstempel/i);
-    const dayC = k.filter((x) => x !== nameC && x !== monthC && x !== awayC && x !== noteC && x !== maxC).map((x) => ({ x, day: dayOfHeader(x) })).filter((g) => g.day >= 0);
+    const dayC = k.filter((x) => x !== nameC && x !== monthC && x !== awayC && x !== noteC && x !== maxC && x !== extraC).map((x) => ({ x, day: dayOfHeader(x) })).filter((g) => g.day >= 0);
     if (!nameC || !dayC.length) throw new Error('This doesn\'t look like the availability form: it needs a name question and one question per day (or a day grid).');
     const people = {};
     for (const r of rows) {
@@ -2527,7 +2541,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         }
       }
       const max = parseInt(r[maxC], 10);
-      const p = { name, days, max: isNaN(max) ? null : max, away: month ? parseDates(r[awayC], month) : [], notes: (r[noteC] || '').trim(), ts: r[tsC] || '' };
+      const p = { name, days, max: isNaN(max) ? null : max, away: month ? parseDates(r[awayC], month) : [], extra: month && extraC ? parseExtra(r[extraC], month) : [], notes: (r[noteC] || '').trim(), ts: r[tsC] || '' };
       const key = norm(name);
       if (!people[key] || String(p.ts) >= String(people[key].ts)) people[key] = p; // the latest answer counts
     }
@@ -2546,7 +2560,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       let ins = matchInstructor(state, p.name);
       if (!ins) { ins = { id: 'i' + LL.slug(p.name), name: p.name, evNames: [], bankNames: [], status: 'unknown', rate: 0, active: true }; state.settings.instructors.push(ins); state.settings.updatedAt = Date.now(); created.push(p.name); }
       const id = month + '|' + ins.id;
-      state.avail[id] = { id, month, ins: ins.id, days: p.days, max: p.max, away: p.away, notes: p.notes, updatedAt: Date.now() };
+      state.avail[id] = { id, month, ins: ins.id, days: p.days, max: p.max, away: p.away, extra: p.extra || [], notes: p.notes, updatedAt: Date.now() };
       added++;
     }
     return { added, created };
@@ -2554,6 +2568,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
   function isAvailable(av, date, c) {
     if (!av) return false;
     if ((av.away || []).includes(date)) return false;
+    if ((av.extra || []).some((x) => ((x.dates || []).includes(date) || (x.days || []).includes(weekday(date))) && (!x.time || x.time === c.start))) return true;
     const d = av.days && av.days[weekday(date)]; if (!d) return false;
     if (d.all) return true;
     if ((d.slots || []).length && (d.slots.includes(c.start + '|' + norm(c.title)) || d.slots.some((s) => s.split('|')[0] === c.start))) return true;
@@ -2688,6 +2703,10 @@ function createAvailabilityForm() {
   form.addParagraphTextItem()
       .setTitle('Dates I\\'m away')
       .setHelpText('Days you can\\'t teach at all this month, e.g. 3.11, 20.-24.11. Leave empty if none.');
+
+  form.addParagraphTextItem()
+      .setTitle('Extra dates or classes I can teach')
+      .setHelpText('Anything not in the grid that you agreed with us, e.g. 11.1 6:30, Mondays 7:40, 14.1. Leave empty if none.');
 
   form.addParagraphTextItem().setTitle('Notes').setHelpText('Anything else we should know (optional).');
 
@@ -3850,7 +3869,8 @@ function createAvailabilityForm() {
     const avAll = {}; for (const a of LL.live(state.avail)) avAll[a.month + '|' + a.ins] = a;
     const avOf = (c) => avAll[LL.mk(c.date) + '|' + c.ins];
     // not available = the instructor answered for that month and is away that day, or the class is outside the times they ticked
-    const notAv = (c) => { if (!c.ins || LLS.kindOf(state, c.title) === 'rental') return ''; const a = avOf(c); if (!a) return ''; if ((a.away || []).includes(c.date)) return 'away'; return LLS.isAvailable(a, c.date, c) ? '' : 'not available'; };
+    // only a hard conflict is flagged: the instructor wrote down that they are away that day (agreements outside the grid are fine)
+    const notAv = (c) => { if (!c.ins || LLS.kindOf(state, c.title) === 'rental') return ''; const a = avOf(c); return a && (a.away || []).includes(c.date) ? 'away' : ''; };
     const isAway = (c) => !!notAv(c);
     const awayMonth = monthCls.filter(isAway), fixable = awayMonth.filter((c) => c.src !== 'ev');
     const conflict = new Set();
@@ -3859,7 +3879,7 @@ function createAvailabilityForm() {
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (list[i].room === list[j].room && LLS.overlaps(list[i], list[j])) { conflict.add(list[i].k); conflict.add(list[j].k); }
     }
     const isRental = (c) => LLS.kindOf(state, c.title) === 'rental';
-    const cell = (c) => `<button class="gc ${roomCls(c.room)}${!c.ins ? ' open' : ''}${conflict.has(c.id) ? ' conf' : ''}${isAway(c) ? ' away' : ''}" data-act="editClass" data-id="${c.id}" data-m="${LL.mk(c.date)}"${isAway(c) ? ` title="${esc(insName(c.ins))}: ${notAv(c) === 'away' ? 'away this day' : 'said they are not available at this time'}"` : ''}><span class="gn">${esc(c.title)}</span><b>${c.ins ? esc(insName(c.ins)) + (isAway(c) ? (notAv(c) === 'away' ? ' · away!' : ' · not available!') : '') : 'open'}</b></button>`;
+    const cell = (c) => `<button class="gc ${roomCls(c.room)}${!c.ins ? ' open' : ''}${conflict.has(c.id) ? ' conf' : ''}${isAway(c) ? ' awaym' : ''}" data-act="editClass" data-id="${c.id}" data-m="${LL.mk(c.date)}"${isAway(c) ? ` title="${esc(insName(c.ins))}: ${notAv(c) === 'away' ? 'away this day' : 'said they are not available at this time'}"` : ''}><span class="gn">${esc(c.title)}</span><b>${c.ins ? esc(insName(c.ins)) + (isAway(c) ? ' <i class="awdot" aria-label="away">away</i>' : '') : 'open'}</b></button>`;
     const evCell = (e) => `<button class="gc ev${e.ev.internal ? ' int' : ''}${conflict.has('e' + e.ev.id + e.date) ? ' conf' : ''}" data-act="editEvent" data-id="${e.ev.id}"><span class="gn">${e.ev.internal ? 'Internal event' : 'Event'}${e.start ? ' · ' + e.start + (e.end ? '–' + e.end : '') : ''}</span><b>${esc(e.ev.title)}</b></button>`;
     // room rentals: a blocker over their whole time
     const blocks = [
@@ -3932,9 +3952,9 @@ function createAvailabilityForm() {
         </div></details></div></div>
       <div class="weeknav"><button class="btn sm" data-act="schedWeek" data-d="-7" aria-label="Previous week" ${W <= wFirst ? 'disabled' : ''}>‹</button><b>${+dates[0].slice(8, 10)}.${+dates[0].slice(5, 7)}. – ${+dates[6].slice(8, 10)}.${+dates[6].slice(5, 7)}.${dates[6].slice(0, 4)}</b><button class="btn sm" data-act="schedWeek" data-d="7" ${W >= wLast ? 'disabled' : ''} aria-label="Next week">›</button>
         <span class="chips">${months.map((m) => `<button class="chip${mons.includes(m) ? ' on' : ''}" data-act="schedMonth" data-v="${m}">${mName(m)}</button>`).join('')}</span></div>
-      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${awayMonth.length ? `<span class="negc">${awayMonth.length} class${awayMonth.length === 1 ? '' : 'es'} in ${mName(M)} with someone who said they can't (${[...new Set(awayMonth.map((c) => insName(c.ins)))].map(esc).join(', ')}): red frame.</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
-      ${av.length && (open || fixable.length) ? `<p class="row gap wrap">${open ? '<button class="btn sm primary" data-act="propose">Fill open classes from these answers</button>' : ''}${fixable.length ? `<button class="btn sm${open ? '' : ' primary'}" data-act="proposeFix">Give the ${fixable.length} red class${fixable.length === 1 ? '' : 'es'} to someone available</button>` : ''}</p>` : ''}
-      ${awayMonth.length > fixable.length ? `<p class="small muted">${awayMonth.length - fixable.length} red class${awayMonth.length - fixable.length === 1 ? ' comes' : 'es come'} from Eversports with the instructor already set: change ${awayMonth.length - fixable.length === 1 ? 'it' : 'them'} in Eversports.</p>` : ''}
+      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${awayMonth.length ? `<span class="negc">${awayMonth.length} class${awayMonth.length === 1 ? '' : 'es'} in ${mName(M)} with someone who is away that day (${[...new Set(awayMonth.map((c) => insName(c.ins)))].map(esc).join(', ')}).</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
+      ${av.length && (open || fixable.length) ? `<p class="row gap wrap">${open ? '<button class="btn sm primary" data-act="propose">Fill open classes from these answers</button>' : ''}${fixable.length ? `<button class="btn sm${open ? '' : ' primary'}" data-act="proposeFix">Give the ${fixable.length} class${fixable.length === 1 ? '' : 'es'} with someone away to someone else</button>` : ''}</p>` : ''}
+      ${awayMonth.length > fixable.length ? `<p class="small muted">${awayMonth.length - fixable.length} of the classes with someone away ${awayMonth.length - fixable.length === 1 ? 'comes' : 'come'} from Eversports with the instructor already set: change ${awayMonth.length - fixable.length === 1 ? 'it' : 'them'} in Eversports.</p>` : ''}
       ${(() => { const inM = (x) => (x.away || []).filter((d) => LL.mk(d) === M).sort();
         const runs = (ds) => { const out = []; for (const d of ds) { const l = out[out.length - 1]; if (l && (new Date(d) - new Date(l[1])) === 864e5) l[1] = d; else out.push([d, d]); } return out.map(([a, b]) => (a === b ? `${+a.slice(8, 10)}.${+a.slice(5, 7)}.` : `${+a.slice(8, 10)}.–${+b.slice(8, 10)}.${+b.slice(5, 7)}.`)).join(', '); };
         const aw = av.filter((x) => inM(x).length); return aw.length ? `<p class="small muted">Away in ${mName(M)}: ${aw.map((x) => `<b>${esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')}</b> ${runs(inM(x))}`).join(' · ')}</p>` : ''; })()}
@@ -3960,7 +3980,7 @@ function createAvailabilityForm() {
     const team = state.settings.instructors.filter((i) => !i.deleted && i.active !== false);
     const probe = { start: c ? c.start : '07:40', title: c ? c.title : 'Lagree Burn' };
     const ok = team.filter((i) => LLS.isAvailable(av[i.id], d, probe) && LLS.canTeach(state, i, probe.title));
-    const awayP = team.filter((i) => av[i.id] && !ok.includes(i) && ((av[i.id].away || []).includes(d) || !LLS.isAvailable(av[i.id], d, probe)));
+    const awayP = team.filter((i) => av[i.id] && (av[i.id].away || []).includes(d));
     const rest = team.filter((i) => !ok.includes(i) && !awayP.includes(i));
     const cur = c ? c.ins : '';
     const wd = DAYS_LONG[LLS.weekday(d)];
@@ -3975,8 +3995,8 @@ function createAvailabilityForm() {
       })()}
       <div class="row gap"><label class="fld grow">Start<input class="in" id="ceStart" value="${c ? c.start : ''}" placeholder="07:40" inputmode="numeric"></label><label class="fld grow">End<input class="in" id="ceEnd" value="${c ? c.end || '' : ''}" placeholder="08:30" inputmode="numeric"></label></div>
       <label class="fld">Room<select class="in" id="ceRoom">${LLS.rooms(state).map((r) => `<option${(c ? c.room : LLS.rooms(state)[0]) === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
-      <label class="fld">Instructor<select class="in" id="ceIns"><option value="">— no instructor yet —</option>${ok.length ? `<optgroup label="Available & teaches this">${ok.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}${i.status === 'unpaid' ? ' (unpaid)' : ''}</option>`).join('')}</optgroup>` : ''}<optgroup label="${ok.length ? 'Others' : 'Team'}">${rest.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>${awayP.length ? `<optgroup label="Said they can't">${awayP.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)} (${(av[i.id].away || []).includes(d) ? 'away' : 'not available'})</option>`).join('')}</optgroup>` : ''}</select></label>
-      ${c && c.ins && awayP.some((i) => i.id === c.ins) ? `<p class="small negc">${esc((team.find((i) => i.id === c.ins) || {}).name || '')} said they ${(av[c.ins].away || []).includes(d) ? 'are away on ' + dShort(d) : `can't teach at ${c.start} on ${DAYS_LONG[LLS.weekday(d)]}s`}. Pick someone else${c.src === 'ev' ? ' (this class comes from Eversports: change it there)' : ''}.</p>` : ''}
+      <label class="fld">Instructor<select class="in" id="ceIns"><option value="">— no instructor yet —</option>${ok.length ? `<optgroup label="Available & teaches this">${ok.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}${i.status === 'unpaid' ? ' (unpaid)' : ''}</option>`).join('')}</optgroup>` : ''}<optgroup label="${ok.length ? 'Others' : 'Team'}">${rest.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>${awayP.length ? `<optgroup label="Away this day">${awayP.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)} (away)</option>`).join('')}</optgroup>` : ''}</select></label>
+      ${c && c.ins && awayP.some((i) => i.id === c.ins) ? `<p class="small negc">${esc((team.find((i) => i.id === c.ins) || {}).name || '')} wrote that they are away on ${dShort(d)} Pick someone else${c.src === 'ev' ? ' (this class comes from Eversports: change it there)' : ''}.</p>` : ''}
       ${isNew || c.slot ? `<fieldset class="scope"><legend>Change applies to</legend>
         <label><input type="radio" name="ceScope" value="once" checked> ${isNew ? 'Only this day' : 'Only ' + dShort(d)}</label>
         <label><input type="radio" name="ceScope" value="weekly"> ${isNew ? 'Every week on this weekday' : 'Every ' + wd + ' from ' + dShort(d) + ' on'}</label></fieldset>` : ''}
@@ -4472,7 +4492,7 @@ function createAvailabilityForm() {
       <li><b>Instructors:</b> pick them by tapping a class, or More → <b>Fill open classes from availability</b>. The app uses only people who are free and teach that class: unpaid instructors first, then whoever usually has the slot, within each person's max per week. Without answers, More → <i>Copy usual instructors</i> puts everyone on their usual slots (it asks first). <i>Remove planned instructors</i> clears them again.</li>
       <li><b>Specialist classes:</b> A format like Latino Burn has one specialist. If someone else gets the slot, it becomes Lagree Burn automatically (Settings → Class types & rooms).</li>
       <li><b>Export for team</b> → Print / save as PDF, or copy the text for WhatsApp. Then create the classes in Eversports.</li></ol>
-      <p><b>Availability form:</b> Schedule → More → <i>Google Form script</i>. It builds a form with a grid: days down the side, six time windows across (Early 6:30–8:00, Morning 8–10, Late morning 10–12:30, Afternoon 12:30–17, Evening 17–18:30, Late evening 18:30–21), plus max classes per week and <i>Dates I'm away</i>. A class counts as possible if it <b>starts</b> inside a ticked window. Run the script once in script.google.com and send the link to the team. Each month: in the answers sheet File → Download → CSV, then <b>Import availability</b> on the Schedule page (pick the month first).</p>
+      <p><b>Availability form:</b> Schedule → More → <i>Google Form script</i>. It builds a form with a grid: days down the side, six time windows across (Early 6:30–8:00, Morning 8–10, Late morning 10–12:30, Afternoon 12:30–17, Evening 17–18:30, Late evening 18:30–21), plus max classes per week, <i>Dates I'm away</i> and <i>Extra dates or classes I can teach</i> (agreements outside the grid, e.g. 11.1 6:30, Mondays 7:40). A class counts as possible if it <b>starts</b> inside a ticked window or matches an extra date. Already have the form? In Google Forms add a paragraph question with exactly that title. In the Schedule only a class with someone who wrote that they are away that day gets a small red <i>away</i> mark; everyone's away days are listed above the week. Run the script once in script.google.com and send the link to the team. Each month: in the answers sheet File → Download → CSV, then <b>Import availability</b> on the Schedule page (pick the month first).</p>
       <p><b>Rooms:</b> red = ${esc(LLS.rooms(state)[0])}, blue = ${esc(LLS.rooms(state)[1] || '')}. An orange ring means two things are booked in the same room at the same time.</p>`)}
     ${sec('events', 'Events & room rentals', `<p><b>Events</b> (Planning → Movement Room / Community Area): add workshops, parties, get-togethers with date, time, room and notes. They appear in the Schedule. <b>＋ Add to Google Calendar</b> in an event opens Google Calendar with everything filled in.</p>
       <p><b>Budget:</b> ticket price and people, catering (per person and/or fixed), the Lagree class (the instructor's rate, €0 if unpaid), other costs and other income. The app shows the result, costs per person and how many people you need to break even, live while you type. The money goes into the forecast in the event's month; after the event the real numbers from Eversports and the bank take over. Link the Eversports ticket to see how many were actually sold.</p>
@@ -4561,8 +4581,8 @@ function createAvailabilityForm() {
       save(); render(); toast(`${r.total - r.unfilled} of ${r.total} classes in ${mName(M, true)} have an instructor${r.unfilled ? `, ${r.unfilled} still open (red)` : ''}.${r.freed ? ` ${r.freed} class${r.freed === 1 ? '' : 'es'} had someone who is away that day and got a new instructor.` : ''}`, 6000);
     },
     proposeFix: () => {
-      const M = ui.schedMonth; const r = LLS.propose(state, M, { fixUnavailable: true });
-      save(); render(); toast(`${r.freed} class${r.freed === 1 ? '' : 'es'} got someone who is available${r.unfilled ? `; ${r.unfilled} still open (red, dashed)` : ''}.`, 6000);
+      const M = ui.schedMonth; const r = LLS.propose(state, M);
+      save(); render(); toast(`${r.freed} class${r.freed === 1 ? '' : 'es'} got someone who isn't away${r.unfilled ? `; ${r.unfilled} still open (red, dashed)` : ''}.`, 6000);
     },
     clearIns: () => { if (confirm('Remove all instructors from ' + mName(ui.schedMonth, true) + '? Classes stay.')) { LLS.clearInstructors(state, ui.schedMonth); save(); render(); } },
     resetPlan: () => { if (confirm('Go back to the standard week for ' + mName(ui.schedMonth, true) + '? All changes and instructors for this month are removed.')) { LLS.resetPlan(state, ui.schedMonth); save(); render(); } },
