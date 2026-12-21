@@ -469,6 +469,8 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 /* growth */
 .lead { font-size: 15.5px; line-height: 1.55; margin: 0 0 12px; }
 ol.focus { margin: 0; padding-left: 20px; } ol.focus li { margin: 6px 0; }
+.tab .sm-only { display: none; } @media (max-width: 560px) { .tab .lg { display: none; } .tab .sm-only { display: inline; } }
+.meter { height: 8px; border-radius: 99px; background: var(--line, rgba(0,0,0,.08)); overflow: hidden; margin: -6px 0 14px; } .meter span { display: block; height: 100%; background: var(--pos); border-radius: 99px; }
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 16px; }
 .kpis > div { background: var(--surface2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .kpis b { font: 500 26px/1.1 var(--serif); }
@@ -827,7 +829,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.8.4';
+  const APP_VERSION = '1.9.1';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -890,7 +892,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     { m: 'amazon|ikea|jysk|bauhaus|dm-fil|lidl|spar |billa|hofer|temu|kaufland|zara ?home|deichmann|dehner|blumen|etsy|sklum|kenay|sport-tec|lampenwelt|obi |hornbach|müller|wolt|colibri|ryzon|sb supply|abraham|sanitino|eufy|dji', c: 'supplies' },
   ];
 
-  const COLLS = ['bank', 'statements', 'sales', 'vouchers', 'classes', 'avail', 'plans', 'events', 'growth', 'bills', 'tenants', 'actions'];
+  const COLLS = ['bank', 'statements', 'sales', 'vouchers', 'classes', 'avail', 'plans', 'events', 'growth', 'bills', 'tenants', 'actions', 'bookings'];
   // Is this instructor paid for a class in month m? ('paid from' lets someone start unpaid and switch to invoices)
   const paidIn = (ins, m) => !!ins && ins.status === 'paid' && (!ins.paidFrom || m >= ins.paidFrom);
 
@@ -912,7 +914,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         patches: [],
         updatedAt: 0,
       },
-      bank: {}, statements: {}, sales: {}, vouchers: {}, classes: {}, avail: {}, plans: {}, events: {}, growth: {}, bills: {}, tenants: {}, actions: {},
+      bank: {}, statements: {}, sales: {}, vouchers: {}, classes: {}, avail: {}, plans: {}, events: {}, growth: {}, bills: {}, tenants: {}, actions: {}, bookings: {},
     };
   }
   function migrate(s) {
@@ -1450,6 +1452,39 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return { owed, months, paid, thruM, thisMonthDue };
   }
 
+  // ---------- rooms: Movement Room bookings & targets ----------
+  const ROOM_DEF = { targets: { movement: 0, cafe: 0 }, prices: { std: 0, regular: 0, half: 0, full: 0, minHours: 1, weekendMin: 1 } }; // real prices come from Settings / the studio's update file
+  const roomCfg = (state) => ({ targets: Object.assign({}, ROOM_DEF.targets, state.settings.roomTargets || {}), prices: Object.assign({}, ROOM_DEF.prices, state.settings.roomPrices || {}) });
+  const hm = (t) => { const m = String(t || '').match(/(\d{1,2})[:.](\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
+  function bookingHours(b) { const h = (hm(b.end) - hm(b.start)) / 60; return h > 0 ? h : 0; }
+  // price from the price list, unless a price was set by hand (special deals like Melanie or Jeanette)
+  function bookingPrice(state, b) {
+    if (b.type === 'own') return 0;
+    if (+b.price > 0) return +b.price;
+    const P = roomCfg(state).prices, h = bookingHours(b);
+    if (!h) return 0;
+    if (b.type === 'regular') return Math.round(h * P.regular);
+    const wd = new Date(b.date + 'T12:00:00').getDay(), weekend = wd === 0 || wd === 6;
+    const hh = Math.max(h, weekend ? +P.weekendMin || 0 : +P.minHours || 0);
+    if (hh >= 8 && +P.full) return +P.full;
+    if (hh >= 4 && +P.half) return Math.min(+P.full || Infinity, +P.half + Math.round((hh - 4) * P.std));
+    return Math.round(hh * P.std);
+  }
+  // what's booked in the Movement Room in a month: bookings + agreed rentals (e.g. a pilot with set payments, spread over its dates)
+  function roomMonth(state, m) {
+    const items = [];
+    for (const b of live(state.bookings || {})) if (mk(b.date) === m) items.push({ kind: 'booking', b, date: b.date, who: b.renter || 'Booking', type: b.type, hours: bookingHours(b), value: bookingPrice(state, b), paid: !!b.paid });
+    for (const e of live(state.events || {})) if (e.kind === 'rental' && (e.dates || []).length) {
+      const total = (e.payments || []).reduce((a, p) => a + (+p.amount || 0), 0), per = total / e.dates.length;
+      for (const d of e.dates) if (mk(d) === m) items.push({ kind: 'rental', e, date: d, who: e.title, type: 'agreement', hours: (hm(e.end) - hm(e.start)) / 60 || 0, value: Math.round(per) });
+    }
+    items.sort((a, b) => (a.date < b.date ? -1 : 1));
+    const rent = items.filter((x) => x.type !== 'own');
+    const booked = rent.reduce((a, x) => a + x.value, 0), hours = rent.reduce((a, x) => a + x.hours, 0);
+    const C = roomCfg(state);
+    return { m, items, booked, hours, target: C.targets.movement, open: Math.max(0, C.targets.movement - booked), cafeTarget: C.targets.cafe, prices: C.prices };
+  }
+
   // ---------- action plan ----------
   // statuses that count: agreed/done always; asked/talking only in the "if it works out" view
   const ACT_ON = ['agreed', 'done'], ACT_MAYBE = ['asked', 'talking'];
@@ -1537,6 +1572,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       if (evTag(e) && e.date) { const b = eventBudget(state, e, fc.feeRatio); put(e.date, b.extra - b.catering - b.other, e.title + ' (event costs)', 'events_out'); }
     }
     for (const t of live(state.tenants || {})) for (const [due, amt] of tenantSchedule(state, t, agg)) put(due, amt, t.name + ' rent', 'rental_in');
+    for (const b of live(state.bookings || {})) if (b.type !== 'own' && !b.paid) put(b.date, bookingPrice(state, b), 'Room: ' + (b.renter || 'booking'), 'rental_in');
     for (const b of live(state.bills || {})) if (!b.paidOn) put(b.due && b.due > start ? b.due : addDays(start, 1), b.dir === 'in' ? b.amount : -b.amount, (b.dir === 'in' ? '' : 'Invoice: ') + b.party, b.cat);
     for (const x of planDated(state, opts)) put(x.date, x.amount, x.label, x.cat);
     // every day: Eversports payouts at the current pace, its fee, and the small running costs
@@ -1653,6 +1689,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
         }
       }
       for (const t of live(state.tenants || {})) for (const [due, amt] of tenantSchedule(state, t, agg)) if (mk(due) === m && due > paidBy) add('rental_in', amt);
+      for (const b of live(state.bookings || {})) if (b.type !== 'own' && !b.paid && mk(b.date) === m && b.date > last) add('rental_in', bookingPrice(state, b));
       for (const b of live(state.bills || {})) {
         if (b.paidOn) continue;
         const dm = b.due && mk(b.due) > startM ? mk(b.due) : startM;
@@ -1878,6 +1915,8 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     if (p.studioName && !st.studioName) st.studioName = p.studioName;
     if (p.address && !st.address) st.address = p.address;
     if (p.yearlyDue) st.yearlyDue = Object.assign({}, st.yearlyDue, p.yearlyDue);
+    if (p.roomPrices) st.roomPrices = Object.assign({}, st.roomPrices, p.roomPrices);
+    if (p.roomTargets) st.roomTargets = Object.assign({}, st.roomTargets, p.roomTargets);
     if (p.logo) st.logo = p.logo;
     for (const rx of p.dropEvents || []) { const r = new RegExp(rx, 'i'); for (const e of live(state.events)) if (e.kind !== 'rental' && !/^e-/.test(e.id) && r.test(e.title) && !(e.budget && e.budget.price)) { e.deleted = true; e.updatedAt = now(); } }
     for (const a of p.actions || []) if (!state.actions[a.id]) state.actions[a.id] = Object.assign({ updatedAt: now() }, a);
@@ -1907,7 +1946,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     return { burn, pace, fixed, runway, buffer: fixed * (state.settings.bufferMonths || 3), ref, fc };
   }
 
-  G.LL = { APP_VERSION, SCHEMA, CATS, GROUPS, BUILTIN_RULES, PRODUCT_GROUPS, defaultState, migrate, categorize, serviceMonth, importBank, importSales, importVouchers, importClasses, aggregate, forecast, keyFigures, trialConversion, insights, growthSnapshot, eventIdeas, adsSummary, applyPatch, paidIn, COLLS, prepaid, vatTable, planDated, cashDays, normalMonth, ACT_ON, ACT_MAYBE, eventBudget, foundEvents, tenantStatus, tenantSchedule, tenantDue, matchBills, onCostRatio, lastFullMonths, productGroup, findInstructor, ensureInstructor, trainerName, addMonths, monthRange, mk, live, slug, hash };
+  G.LL = { APP_VERSION, SCHEMA, CATS, GROUPS, BUILTIN_RULES, PRODUCT_GROUPS, defaultState, migrate, categorize, serviceMonth, importBank, importSales, importVouchers, importClasses, aggregate, forecast, keyFigures, trialConversion, insights, growthSnapshot, eventIdeas, adsSummary, applyPatch, paidIn, COLLS, prepaid, vatTable, planDated, cashDays, normalMonth, ACT_ON, ACT_MAYBE, eventBudget, foundEvents, bookingPrice, bookingHours, roomMonth, roomCfg, tenantStatus, tenantSchedule, tenantDue, matchBills, onCostRatio, lastFullMonths, productGroup, findInstructor, ensureInstructor, trainerName, addMonths, monthRange, mk, live, slug, hash };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -2790,6 +2829,7 @@ function createAvailabilityForm() {
   // ---------- formatting ----------
   const nf0 = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 0, minimumFractionDigits: 0 });
   const nf2 = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  const nfh = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 1 });
   const eur = (c, dec) => (c < 0 ? '−' : '') + '€ ' + (dec ? nf2 : nf0).format(Math.abs(c) / 100);
   const eurS = (c) => (c > 0 ? '+' : '') + eur(c);
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2838,7 +2878,7 @@ function createAvailabilityForm() {
   const SECTIONS = [
     { k: 'business', label: 'Business', pages: [['overview', 'Overview'], ['plan', 'Action plan'], ['cashflow', 'Cash flow'], ['tx', 'Transactions']] },
     { k: 'growth', label: 'Growth', pages: [['growth', 'Clients'], ['sales', 'Sales']] },
-    { k: 'planning', label: 'Planning', pages: [['schedule', 'Schedule'], ['events', 'Events'], ['team', 'Team']] },
+    { k: 'planning', label: 'Planning', pages: [['schedule', 'Schedule'], ['events', '<span class="lg">Movement Room / Community Area</span><span class="sm-only">Rooms</span>'], ['team', 'Team']] },
     { k: 'setup', label: 'Setup', pages: [['import', 'Import'], ['settings', 'Settings'], ['help', 'Help']] },
   ];
   const PAGES = SECTIONS.flatMap((x) => x.pages);
@@ -2976,8 +3016,9 @@ function createAvailabilityForm() {
     const rentals = LL.live(state.events).filter((e) => e.kind === 'rental');
     const futurePay = rentals.flatMap((e) => (e.payments || []).filter((p) => p.due >= t).map((p) => ({ e, p })));
     const leads = LL.live(state.actions).filter((a) => a.kind === 'lead');
+    const rmN = LL.roomMonth(state, LL.addMonths(cur, 1)), rmC = LL.roomMonth(state, cur);
     steps.push({ key: 'room', when: 'month', kind: 'task', title: 'Fill the Movement Room',
-      why: `${futurePay.length ? `Agreed: ${[...new Set(futurePay.map((x) => esc(x.e.title)))].join(', ')}: ${eur(futurePay.reduce((a, x) => a + x.p.amount, 0))} still to come (last payment ${dmy(futurePay[futurePay.length - 1].p.due)}). ` : ''}Keep every interested renter in the list below with a realistic price and status: agreed ones go straight into the forecast. ${leads.length ? `${leads.filter((l) => l.status === 'talking').length} in talks, ${leads.filter((l) => l.status === 'agreed').length} agreed.` : ''}`, effect: 'see the list below' });
+      why: `Target ${eur(rmC.target)} a month (the room's share of the rent). ${mName(cur)}: ${eur(rmC.booked)} booked, ${rmC.open ? eur(rmC.open) + ' still open' : 'target reached'}. ${mName(LL.addMonths(cur, 1))}: ${eur(rmN.booked)} booked${rmN.open ? ', ' + eur(rmN.open) + ' open' : ''}. Log every booking in Planning → Movement Room / Community Area as soon as it's agreed. ${futurePay.length ? `Agreed: ${[...new Set(futurePay.map((x) => esc(x.e.title)))].join(', ')}: ${eur(futurePay.reduce((a, x) => a + x.p.amount, 0))} still to come (last payment ${dmy(futurePay[futurePay.length - 1].p.due)}). ` : ''}Keep every interested renter in the list below with a realistic price and status: agreed ones go straight into the forecast. ${leads.length ? `${leads.filter((l) => l.status === 'talking').length} in talks, ${leads.filter((l) => l.status === 'agreed').length} agreed.` : ''}`, effect: 'see the list below' });
     const jan = LL.live(state.events).filter((e) => e.kind !== 'rental' && e.date && e.date > t && e.date <= `${LL.addMonths(cur, 2)}-31`);
     steps.push({ key: 'event', when: 'month', kind: 'task', title: 'Plan the next events with a budget',
       why: jan.length ? jan.map((e) => { const b = LL.eventBudget(state, e, c.fc.feeRatio); return `<b>${esc(e.title)}</b> (${dmy(e.date)}): ${b.tickets || b.costs ? `expected ${eurS(b.result)}${b.breakEven !== null && b.price ? `, break-even at ${b.breakEven} people` : ''}` : 'no budget yet'}`; }).join('<br>') + '<br>Sell tickets early: money in before the event, not after.' : 'Add the January event in Planning → Events with price, people and costs; the result goes into the forecast.', effect: jan.length ? `${jan.length} planned` : '' });
@@ -3118,6 +3159,7 @@ function createAvailabilityForm() {
     </div>
 
     ${attn.length ? `<div class="card attn"><h2>Needs a look</h2><ul>${attn.map((a) => `<li>${a}</li>`).join('')}</ul></div>` : ''}
+    ${thisMonthCard(fc)}
     ${monthlyCard()}
     ${openMoneyCard()}
     ${insightsCard(LL.insights(state, agg), true)}
@@ -3151,6 +3193,18 @@ function createAvailabilityForm() {
     return `<details class="mt"><summary class="small"><b>Regular payments the forecast uses (${rec.length})</b></summary><div class="tablewrap"><table class="t"><tbody>${rec.map((r) => `<tr><td>${esc(r.label || r.party || r.cat)}<div class="muted small">${esc((LL.CATS[r.cat] || {}).label || r.cat)} · ${every(r.every)}</div></td><td class="r nw">${eur(r.amount)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
   // the monthly import checklist: shows from the 3rd until everything for last month is in
+  function thisMonthCard(fc) {
+    const t = today(), cur = LL.mk(t), f = fc.months.find((x) => x.m === cur); if (!f) return '';
+    const act = agg.months.find((x) => x.m === cur) || null;
+    const inBank = act ? Math.max(0, act.groups.in) : 0;
+    const need = -f.cost, expected = Math.max(0, f.inc - inBank), missing = Math.max(0, -(f.inc + f.cost));
+    const daysLeft = LLS.datesOf(cur).filter((d) => d > t).length;
+    const R = LL.roomMonth(state, cur);
+    const top = Object.entries(f.cats).filter(([, v]) => v < 0).sort((a, b) => a[1] - b[1]).slice(0, 4).map(([k, v]) => `${esc((LL.CATS[k] || {}).label || k)} ${eur(-v)}`).join(' · ');
+    return `<div class="card" data-box="thismonth"><h2>${mName(cur, true)} · what we need${help('All costs expected this month (rent, loan, instructors, VAT, bills …) against the money that is already in the bank plus what is still expected: sales at the current pace, booked room rentals, tenants and agreed payments. Updates with every import and every booking.')}</h2>
+      <div class="kpis"><div><b>${eur(need)}</b><span>we need this month</span></div><div><b class="okc">${eur(inBank)}</b><span>in the bank so far${agg.lastBankDate && LL.mk(agg.lastBankDate) === cur ? ' (to ' + dShort(agg.lastBankDate) + ')' : ''}</span></div><div><b>${eur(expected)}</b><span>still expected (sales pace, rentals, tenants)</span></div><div><b class="${missing ? 'negc' : 'okc'}">${missing ? eur(missing) : '✓'}</b><span>${missing ? `still missing · ${daysLeft} days left` : 'covered'}</span></div></div>
+      <p class="muted small">Biggest costs: ${top}. Movement Room: ${eur(R.booked)} of ${eur(R.target)} booked. <button class="linkish inline" data-act="page" data-v="events">Rooms</button> · <button class="linkish inline" data-act="page" data-v="plan">Action plan</button></p></div>`;
+  }
   function monthlyCard() {
     const t = today(); if (+t.slice(8, 10) < 3) return '';
     const cur = LL.mk(t), prev = LL.addMonths(cur, -1), prevEnd = LLS.datesOf(prev).slice(-1)[0], curEnd = LLS.datesOf(cur).slice(-1)[0];
@@ -3664,10 +3718,18 @@ function createAvailabilityForm() {
   const roomCls = (r) => (r === LLS.rooms(state)[0] ? 'r1' : r === LLS.rooms(state)[1] ? 'r2' : 'r3');
   function schedMonths() { const cur = LL.mk(today()); return [cur, LL.addMonths(cur, 1), LL.addMonths(cur, 2), LL.addMonths(cur, 3)]; }
   // events and rental dates as calendar entries for a month
+  // all days of an event: from its date to its last day (multi-day events), max. 31 days
+  function evDays(e) {
+    if (!e.date) return [];
+    const out = [e.date]; if (!e.endDate || e.endDate <= e.date) return out;
+    let d = e.date; for (let i = 0; i < 30; i++) { d = new Date(new Date(d + 'T12:00:00').getTime() + 864e5).toISOString().slice(0, 10); if (d > e.endDate) break; out.push(d); }
+    return out;
+  }
+  const evRange = (e) => { const f = (x) => (+x.slice(8, 10)) + '.' + (+x.slice(5, 7)) + '.'; return !e.date ? '—' : e.endDate && e.endDate > e.date ? (e.endDate.slice(0, 7) === e.date.slice(0, 7) ? (+e.date.slice(8, 10)) + '.–' + f(e.endDate) : f(e.date) + '–' + f(e.endDate)) : f(e.date); };
   function eventsOn(month) {
     const out = [];
     for (const e of LL.live(state.events)) {
-      const dates = e.kind === 'rental' ? (e.dates || []) : e.date ? [e.date] : [];
+      const dates = e.kind === 'rental' ? (e.dates || []) : evDays(e);
       for (const d of dates) if (LL.mk(d) === month) out.push({ ev: e, date: d, start: e.start || '', end: e.end || '', title: e.title, room: e.room || '' });
     }
     return out;
@@ -3719,6 +3781,7 @@ function createAvailabilityForm() {
     // room rentals: a blocker over their whole time
     const blocks = [
       ...all.filter(isRental).map((c) => ({ date: c.date, start: c.start, end: c.end || LLS.hhmm(LLS.mins(c.start) + 60), title: c.title, room: c.room, act: `data-act="editClass" data-id="${c.id}" data-m="${LL.mk(c.date)}"` })),
+      ...LL.live(state.bookings).filter((b) => dates.includes(b.date) && b.start).map((b) => ({ date: b.date, start: b.start, end: b.end || LLS.hhmm(LLS.mins(b.start) + 60), title: (b.type === 'own' ? '' : 'Room rental · ') + (b.renter || 'Booking'), room: 'The Movement Room', act: `data-act="editBooking" data-id="${b.id}"` })),
       ...evs.filter((e) => e.ev.kind === 'rental' && e.start).map((e) => ({ date: e.date, start: e.start, end: e.end || LLS.hhmm(LLS.mins(e.start) + 60), title: e.ev.title, room: e.room, act: `data-act="editEvent" data-id="${e.ev.id}"`, conf: conflict.has('e' + e.ev.id + e.date) })),
     ];
     const blk = (b, first) => `<button class="gc blk${first ? '' : ' cont'}${b.conf ? ' conf' : ''}" ${b.act}>${first ? `<span class="gn">${b.start}–${b.end}${b.room ? ' · ' + esc(b.room.replace(/^The /, '')) : ''}</span><b>${esc(b.title)}</b>` : '<span class="gn">blocked</span>'}</button>`;
@@ -3786,7 +3849,8 @@ function createAvailabilityForm() {
         </div></details></div></div>
       <div class="weeknav"><button class="btn sm" data-act="schedWeek" data-d="-7" aria-label="Previous week" ${W <= wFirst ? 'disabled' : ''}>‹</button><b>${+dates[0].slice(8, 10)}.${+dates[0].slice(5, 7)}. – ${+dates[6].slice(8, 10)}.${+dates[6].slice(5, 7)}.${dates[6].slice(0, 4)}</b><button class="btn sm" data-act="schedWeek" data-d="7" ${W >= wLast ? 'disabled' : ''} aria-label="Next week">›</button>
         <span class="chips">${months.map((m) => `<button class="chip${mons.includes(m) ? ' on' : ''}" data-act="schedMonth" data-v="${m}">${mName(m)}</button>`).join('')}</span></div>
-      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${av.length ? `${av.length} availability answers for ${mName(M)}${missing.length ? `, missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
+      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
+      ${av.length && open ? `<p><button class="btn sm primary" data-act="propose">Fill open classes from these answers</button></p>` : ''}
       <div class="legend"><span><i class="sw r1"></i>${esc(LLS.rooms(state)[0].replace(/^The /, ''))}</span><span><i class="sw r2"></i>${esc((LLS.rooms(state)[1] || '').replace(/^The /, ''))}</span><span><i class="sw open-sw"></i>no instructor</span><span><i class="sw pub-sw"></i>event</span></div>
       ${grid}
     </div>`;
@@ -3848,27 +3912,72 @@ function createAvailabilityForm() {
   }
 
   // ---------- Events ----------
+  // ---------- Rooms: Movement Room & Community Area ----------
+  const BTYPES = [['event', 'Event / one-off (price list)'], ['regular', 'Weekly regular (price list)'], ['special', 'Special price (set below)'], ['own', 'Our own event (no rent)']];
+  const btLabel = (t) => ({ event: 'one-off', regular: 'regular', special: 'special price', own: 'own event', agreement: 'agreement' }[t] || t);
+  function roomCards(EM, months4) {
+    const R = LL.roomMonth(state, EM), P = R.prices;
+    const pct = R.target ? Math.min(100, Math.round((R.booked / R.target) * 100)) : 0;
+    const avgRate = R.hours ? R.booked / R.hours : P.std;
+    const hrsOpen = R.open ? Math.ceil(R.open / Math.max(1, P.std) * 2) / 2 : 0;
+    const evOpen = R.open ? Math.ceil(R.open / Math.max(1, Math.round(3 * P.std))) : 0;
+    const cafeT = LL.live(state.tenants).filter((x) => !x.writtenOff && (!x.endDate || x.endDate >= EM + '-01') && x.from && x.from <= LLS.datesOf(EM).slice(-1)[0]);
+    const cafeIn = cafeT.reduce((a, x) => a + LL.tenantDue(x, EM), 0);
+    const br = LL.live(state.tenants).find((x) => /brunos/i.test(x.name)), brSt = br ? LL.tenantStatus(state, br, today()) : null;
+    const row = (x) => `<button class="omrow" data-act="${x.kind === 'booking' ? 'editBooking' : 'editEvent'}" data-id="${x.kind === 'booking' ? x.b.id : x.e.id}"><span><b>${dShort(x.date)}</b> · ${esc(x.who)}<br><span class="small muted">${x.kind === 'booking' ? `${x.b.start || ''}${x.b.end ? '–' + x.b.end : ''} · ` : ''}${x.hours ? nfh.format(x.hours) + ' h · ' : ''}${btLabel(x.type)}${x.paid ? ' · <span class="okc">paid</span>' : ''}</span></span><span class="b ${x.type === 'own' ? 'muted' : ''}">${x.type === 'own' ? '—' : eur(x.value)}</span></button>`;
+    return `<div class="card" data-box="room">
+      <div class="row between wrap"><h2>Movement Room · ${mName(EM, true)}${help('Everything booked in the Movement Room this month against the target (its share of the rent). Log a rental as soon as it is booked, not when it is paid: then you see early how much is still open. Prices come from the price list (Settings → Room rental), unless you set a special price. Our own events block the room but do not count as rent.')}</h2>
+        <div class="row gap wrap"><div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div><button class="btn sm primary" data-act="newBooking">+ Booking</button></div></div>
+      <div class="kpis"><div><b>${eur(R.target)}</b><span>target (room's share of the rent)</span></div><div><b class="${R.booked >= R.target ? 'okc' : ''}">${eur(R.booked)}</b><span>booked · ${nfh.format(R.hours)} h</span></div><div><b class="${R.open ? 'negc' : 'okc'}">${R.open ? eur(R.open) : '✓'}</b><span>${R.open ? `still open ≈ ${evOpen} event${evOpen === 1 ? '' : 's'} (3 h) or ${String(hrsOpen).replace('.', ',')} h` : 'target reached'}</span></div><div><b>${eur(avgRate)}</b><span>average per booked hour</span></div></div>
+      <div class="meter"><span style="width:${pct}%"></span></div>
+      ${R.items.length ? R.items.map(row).join('') : '<p class="muted small">Nothing booked yet this month.</p>'}
+      <p class="muted small mt">Price list: one-off ${eur(P.std)}/h (weekends min. ${String(P.weekendMin).replace('.', ',')} h, weekdays min. ${String(P.minHours).replace('.', ',')} h) · weekly regulars ${eur(P.regular)}/h · half day ${eur(P.half)} · full day ${eur(P.full)}. <button class="linkish inline" data-act="page" data-v="settings">Change</button></p>
+    </div>
+    <div class="card" data-box="cafe"><h2>Community Area · café space · ${mName(EM, true)}${help('The café/foyer space can only be rented to a tenant for a fixed monthly rent, not by the hour. Its share of the rent is the target; until a new tenant signs, it is a gap.')}</h2>
+      <div class="kpis"><div><b>${eur(R.cafeTarget)}</b><span>its share of the rent</span></div><div><b>${eur(cafeIn)}</b><span>${cafeT.length ? cafeT.map((x) => esc(x.name)).join(', ') : 'no café tenant'}</span></div><div><b class="${R.cafeTarget - cafeIn > 0 ? 'negc' : 'okc'}">${R.cafeTarget - cafeIn > 0 ? '−' + eur(R.cafeTarget - cafeIn) : '✓'}</b><span>gap this month</span></div>${brSt && brSt.owed ? `<div><b class="warnc">${eur(brSt.owed)}</b><span>Brunos still owes (not counted as income)</span></div>` : ''}<div><b class="${R.booked + cafeIn - R.target - R.cafeTarget < 0 ? 'negc' : 'okc'}">${eurS(R.booked + cafeIn - R.target - R.cafeTarget)}</b><span>both spaces together vs. their ${eur(R.target + R.cafeTarget)} of the rent</span></div></div>
+      <p class="muted small">A new café tenant goes in Settings → Tenants; from their start date the rent shows here and in the forecast.</p></div>`;
+  }
+  function bookingEditor(b, dateDefault) {
+    const isNew = !b; b = b || { date: dateDefault || today(), start: '', end: '', renter: '', type: 'event', price: 0, paid: false, note: '' };
+    return `<h2>${isNew ? 'New booking · Movement Room' : 'Booking · ' + esc(b.renter || '')}</h2>
+      <label class="fld">Who<input class="in" id="bkWho" value="${esc(b.renter || '')}" placeholder="e.g. yoga teacher, workshop, birthday"></label>
+      <label class="fld">Type<select class="in" id="bkType" data-calc-bk>${BTYPES.map(([k, l]) => `<option value="${k}"${b.type === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="row gap"><label class="fld grow">Date<input class="in" type="date" id="bkDate" value="${b.date || ''}" data-calc-bk></label><label class="fld">From<input class="in" type="time" id="bkStart" value="${b.start || ''}" data-calc-bk></label><label class="fld">To<input class="in" type="time" id="bkEnd" value="${b.end || ''}" data-calc-bk></label></div>
+      ${isNew ? `<label class="fld">Repeat weekly until <span class="muted small">(optional, for regulars)</span><input class="in" type="date" id="bkUntil"></label>` : ''}
+      <label class="fld">Price € <span class="muted small">(leave empty to use the price list)</span><input class="in" id="bkPrice" inputmode="decimal" value="${+b.price ? money2(+b.price) : ''}" data-calc-bk></label>
+      <p class="small" id="bkCalc">${bkCalcText(b)}</p>
+      <label class="chk"><input type="checkbox" id="bkPaid"${b.paid ? ' checked' : ''}> Paid already</label>
+      <label class="fld">Note<input class="in" id="bkNote" value="${esc(b.note || '')}"></label>
+      <div class="row between wrap mt">${isNew ? '<span></span>' : `<button class="btn ghost danger" data-act="delBooking" data-id="${b.id}">Delete</button>`}<div class="row gap"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="saveBooking" data-id="${isNew ? '' : b.id}">Save</button></div></div>`;
+  }
+  function bkCalcText(b) {
+    if (b.type === 'own') return '<span class="muted">Our own event: blocks the room, no rent.</span>';
+    const h = LL.bookingHours(b), v = LL.bookingPrice(state, b);
+    return h || +b.price ? `= <b>${eur(v)}</b>${h ? ` for ${nfh.format(h)} h${+b.price ? '' : ' (price list)'}` : ''}` : '<span class="muted">Enter the times to see the price.</span>';
+  }
+  function readBooking() { return { renter: $('#bkWho').value.trim(), type: $('#bkType').value, date: $('#bkDate').value, start: $('#bkStart').value, end: $('#bkEnd').value, price: money($('#bkPrice').value), paid: $('#bkPaid').checked, note: $('#bkNote').value.trim() }; }
   function viewEvents() {
     const t = today();
     const evs = LL.live(state.events).filter((e) => e.kind !== 'rental').sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
-    const up = evs.filter((e) => !e.date || e.date >= t), past = evs.filter((e) => e.date && e.date < t);
+    const up = evs.filter((e) => !e.date || (e.endDate || e.date) >= t), past = evs.filter((e) => e.date && (e.endDate || e.date) < t);
     const rentals = LL.live(state.events).filter((e) => e.kind === 'rental');
     const snap = LL.growthSnapshot(state, t);
     const dataIdeas = LL.eventIdeas(state, agg, snap);
     const mine = (state.settings.ideas || []).filter((i) => !i.deleted);
-    const evCard = (e) => `<button class="evrow" data-act="editEvent" data-id="${e.id}"><span class="evd"><b>${e.date ? (+e.date.slice(8, 10)) + '.' + (+e.date.slice(5, 7)) + '.' : '—'}</b><em>${e.date ? DAYS[LLS.weekday(e.date)] : ''}</em></span><span class="evb"><b>${esc(e.title)}</b><span class="muted small">${[e.start ? e.start + (e.end ? '–' + e.end : '') : '', e.room ? e.room.replace(/^The /, '') : '', e.internal ? 'internal' : 'public'].filter(Boolean).join(' · ')}</span>${e.notes ? `<span class="small">${esc(e.notes).slice(0, 160)}${e.notes.length > 160 ? '…' : ''}</span>` : ''}</span><span class="eva">${(() => { const r = LL.eventBudget(state, e, feeR()); return (r.sold ? `<span class="okc">${r.sold} sold · ${eur(r.revenue)}</span>` : '') + (r.tickets || r.costs || r.extra ? `<span class="${r.result < 0 ? 'neg' : 'pos'}">${r.result < 0 ? '' : '+'}${eur(r.result)}</span><span class="muted small">${e.date && e.date < today() ? 'planned' : 'expected'}</span>` : ''); })()}</span></button>`;
+    const evCard = (e) => `<button class="evrow" data-act="editEvent" data-id="${e.id}"><span class="evd"><b>${evRange(e)}</b><em>${e.date ? DAYS[LLS.weekday(e.date)] + (e.endDate && e.endDate > e.date ? '–' + DAYS[LLS.weekday(e.endDate)] : '') : ''}</em></span><span class="evb"><b>${esc(e.title)}</b><span class="muted small">${[e.start ? e.start + (e.end ? '–' + e.end : '') : '', e.room ? e.room.replace(/^The /, '') : '', e.internal ? 'internal' : 'public'].filter(Boolean).join(' · ')}</span>${e.notes ? `<span class="small">${esc(e.notes).slice(0, 160)}${e.notes.length > 160 ? '…' : ''}</span>` : ''}</span><span class="eva">${(() => { const r = LL.eventBudget(state, e, feeR()); return (r.sold ? `<span class="okc">${r.sold} sold · ${eur(r.revenue)}</span>` : '') + (r.tickets || r.costs || r.extra ? `<span class="${r.result < 0 ? 'neg' : 'pos'}">${r.result < 0 ? '' : '+'}${eur(r.result)}</span><span class="muted small">${e.date && e.date < today() ? 'planned' : 'expected'}</span>` : ''); })()}</span></button>`;
     const months4 = [0, 1, 2, 3].map((i) => LL.addMonths(LL.mk(t), i));
     if (!months4.includes(ui.evMonth)) ui.evMonth = months4[0];
     const EM = ui.evMonth, first = EM + '-01', lead = LLS.weekday(first), nd = LLS.datesOf(EM).length;
-    const onDay = (d) => LL.live(state.events).flatMap((e) => (e.kind === 'rental' ? (e.dates || []).includes(d) : e.date === d) ? [e] : []);
-    const calCells = [...Array(lead)].map(() => '<div class="cd out"></div>').join('') + LLS.datesOf(EM).map((d) => { const es = onDay(d); return `<div class="cd${d === t ? ' today' : ''}${es.length ? ' has' : ''}"><span class="cdn">${+d.slice(8, 10)}</span>${es.map((e) => `<button class="ce ${e.kind === 'rental' ? 'rent' : e.internal ? 'int' : 'pub'}" data-act="editEvent" data-id="${e.id}" title="${esc(e.title)}">${esc(e.kind === 'rental' ? 'Rental' : e.title)}</button>`).join('')}</div>`; }).join('');
+    const onDay = (d) => [...LL.live(state.events).flatMap((e) => (e.kind === 'rental' ? (e.dates || []).includes(d) : evDays(e).includes(d)) ? [e] : []), ...LL.live(state.bookings).filter((b) => b.date === d).map((b) => ({ id: b.id, booking: true, kind: b.type === 'own' ? 'event' : 'rental', internal: b.type === 'own', title: b.renter || 'Booking', start: b.start, end: b.end }))];
+    const calCells = [...Array(lead)].map(() => '<div class="cd out"></div>').join('') + LLS.datesOf(EM).map((d) => { const es = onDay(d); return `<div class="cd${d === t ? ' today' : ''}${es.length ? ' has' : ''}"><span class="cdn">${+d.slice(8, 10)}</span>${es.map((e) => `<button class="ce ${e.kind === 'rental' ? 'rent' : e.internal ? 'int' : 'pub'}" data-act="${e.booking ? 'editBooking' : 'editEvent'}" data-id="${e.id}" title="${esc(e.title)}">${esc(e.kind === 'rental' && !e.booking ? 'Rental' : e.title)}</button>`).join('')}</div>`; }).join('');
     const monthList = LLS.datesOf(EM).flatMap((d) => onDay(d).map((e) => ({ d, e })));
-    return `<div class="card" data-box="calendar">
+    return `${roomCards(EM, months4)}
+    <div class="card" data-box="calendar">
       <div class="row between wrap"><h2>Calendar${help('Events and room rentals per month, up to 3 months ahead. Tap one to edit it.')}</h2>
         <div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div></div>
       <div class="legend"><span><i class="sw pub-sw"></i>Event</span><span><i class="sw int-sw"></i>Internal</span><span><i class="sw rent-sw"></i>Room rental</span></div>
       <div class="cal"><div class="cdh">Mon</div><div class="cdh">Tue</div><div class="cdh">Wed</div><div class="cdh">Thu</div><div class="cdh">Fri</div><div class="cdh">Sat</div><div class="cdh">Sun</div>${calCells}</div>
-      <ul class="callist">${monthList.map(({ d, e }) => `<li><button class="linkish" data-act="editEvent" data-id="${e.id}"><b>${dShort(d)}</b> ${esc(e.title)}${e.start ? ` · ${e.start}${e.end ? '–' + e.end : ''}` : ''}</button></li>`).join('') || '<li class="muted">Nothing this month.</li>'}</ul>
+      <ul class="callist">${monthList.map(({ d, e }) => `<li><button class="linkish" data-act="${e.booking ? 'editBooking' : 'editEvent'}" data-id="${e.id}"><b>${dShort(d)}</b> ${esc(e.title)}${e.start ? ` · ${e.start}${e.end ? '–' + e.end : ''}` : ''}</button></li>`).join('') || '<li class="muted">Nothing this month.</li>'}</ul>
     </div>
     <div class="card">
       <div class="row between wrap"><h2>Upcoming events${help('Events show up in the Schedule so rooms don\'t get double-booked. Expected income and costs go into the forecast.')}</h2><button class="btn sm primary" data-act="newEvent">+ New event</button></div>
@@ -3893,6 +4002,7 @@ function createAvailabilityForm() {
     else { const nx = new Date(new Date(e.date + 'T12:00:00').getTime() + 864e5).toISOString().slice(0, 10).replace(/-/g, ''); dates = `${d}/${nx}`; }
     const loc = [state.settings.studioName, e.room, state.settings.address].filter(Boolean).join(', ');
     const q = new URLSearchParams({ action: 'TEMPLATE', text: e.title, dates, ctz: 'Europe/Vienna', details: e.notes || '', location: loc });
+    const nDays = evDays(e).length; if (nDays > 1) q.set('recur', 'RRULE:FREQ=DAILY;COUNT=' + nDays);
     return 'https://calendar.google.com/calendar/render?' + q.toString();
   }
   function budgetForm(e) {
@@ -3932,7 +4042,7 @@ function createAvailabilityForm() {
       <label class="fld">Title<input class="in" id="evTitle" value="${esc(e.title)}" placeholder="e.g. Workshop"></label>
       ${rental ? `<label class="fld">Dates <span class="muted small">(dd.mm.yyyy, comma separated)</span><textarea class="in" id="evDates" rows="2">${(e.dates || []).map(dmy).join(', ')}</textarea></label>
         <label class="fld">Payments <span class="muted small">(one per line: due date amount, e.g. 01.12.2026 337,50)</span><textarea class="in" id="evPays" rows="3">${(e.payments || []).map((p) => dmy(p.due) + ' ' + nf2.format(p.amount / 100)).join('\n')}</textarea></label>`
-      : `<label class="fld">Date<input class="in" type="date" id="evDate" value="${e.date || ''}"></label>`}
+      : `<div class="row gap"><label class="fld grow">Date<input class="in" type="date" id="evDate" value="${e.date || ''}"></label><label class="fld grow">Until <span class="muted small">(optional)</span><input class="in" type="date" id="evEndDate" value="${e.endDate || ''}"></label></div>`}
       <div class="row gap"><label class="fld grow">Start<input class="in" id="evStart" value="${esc(e.start || '')}" placeholder="17:00" inputmode="numeric"></label><label class="fld grow">End<input class="in" id="evEnd" value="${esc(e.end || '')}" placeholder="20:00" inputmode="numeric"></label></div>
       <label class="fld">Room<select class="in" id="evRoom"><option value="">Whole studio / not set</option>${LLS.rooms(state).map((r) => `<option${e.room === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
       ${rental ? '' : `<label class="chk"><input type="checkbox" id="evInt"${e.internal ? ' checked' : ''}> Internal (team only)</label>
@@ -4159,6 +4269,8 @@ function createAvailabilityForm() {
         <label class="fld">Rent per month €<input class="in" inputmode="decimal" data-act="setRent" value="${state.settings.rentMonthly ? nf2.format(state.settings.rentMonthly / 100) : ''}" placeholder="from the bank (usual monthly total)"><span class="muted small">Only if the app guesses wrong, e.g. after a month paid in two halves. Empty = from the bank.</span></label>
         <label class="fld">VAT in the forecast<select class="in" data-act="setSetting" data-f="vatMode"><option value="monthly" ${state.settings.vatMode !== 'off' ? 'selected' : ''}>Filed monthly (UVA)</option><option value="off" ${state.settings.vatMode === 'off' ? 'selected' : ''}>Leave out</option></select></label>
         <label class="fld">Name on exported schedules and reports<input class="in" value="${esc(state.settings.studioName || '')}" data-act="setSetting" data-f="studioName" placeholder="Studio name"></label>
+        <h2 class="mt">Room rental: prices & targets${help('Used for Movement Room bookings (Planning → Movement Room / Community Area). A booking with its own price (Melanie, Jeanette …) keeps that price. Targets: each space\'s share of the rent.')}</h2>
+        <div class="tgrid">${[['std', 'One-off / event € per hour', 'p'], ['regular', 'Weekly regulars € per hour', 'p'], ['half', 'Half day (4 h) €', 'p'], ['full', 'Full day €', 'p'], ['minHours', 'Minimum hours, weekdays', 'n'], ['weekendMin', 'Minimum hours, weekends', 'n'], ['movement', 'Movement Room target € / month', 't'], ['cafe', 'Café space share € / month', 't']].map(([k, l, g]) => { const C = LL.roomCfg(state); const v = g === 'n' ? C.prices[k] : g === 't' ? C.targets[k] / 100 : C.prices[k] / 100; return `<label class="fld">${l}<input class="in num" inputmode="decimal" value="${String(v).replace('.', ',')}" data-act="setRoom" data-f="${k}" data-g="${g}"></label>`; }).join('')}</div>
         <h2 class="mt">Growth targets${help('Used in Growth → The numbers to watch and in the monthly report. Starting points from the sales diagnosis; change them as you learn.')}</h2>
         <div class="tgrid">${[['conv30', 'Trial → any purchase within 30 days (%)'], ['commit30', 'Trial → pack or membership within 30 days (%)'], ['trials', 'New trials per month'], ['returning', 'Returning clients per month'], ['avgBooked', 'Booked per regular class'], ['membership', 'Membership income per month (€)'], ['newsletter', 'Newsletter opt-in (%)']].map(([k, l]) => `<label class="fld">${l}<input class="in num" inputmode="decimal" value="${k === 'membership' ? Math.round((state.settings.targets[k] || 0) / 100) : state.settings.targets[k]}" data-act="setTarget" data-f="${k}"></label>`).join('')}</div>
         <h2 class="mt">Backup</h2>
@@ -4257,6 +4369,19 @@ function createAvailabilityForm() {
 
   const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const ACT = {
+    newBooking: () => openModal(bookingEditor(null, ui.evMonth && ui.evMonth > LL.mk(today()) ? ui.evMonth + '-01' : today())),
+    editBooking: (el) => { const b = state.bookings[el.dataset.id]; if (b) openModal(bookingEditor(b)); },
+    saveBooking: (el) => {
+      const v = readBooking(); if (!v.date) { toast('Pick a date.'); return; }
+      const until = $('#bkUntil') ? $('#bkUntil').value : '';
+      const id0 = el.dataset.id || newId('k');
+      const dates = [v.date]; if (!el.dataset.id && until && until > v.date) { let d = v.date; for (let i = 0; i < 60; i++) { d = new Date(new Date(d + 'T12:00:00').getTime() + 7 * 864e5).toISOString().slice(0, 10); if (d > until) break; dates.push(d); } }
+      const series = dates.length > 1 ? newId('s') : '';
+      dates.forEach((d, i) => { const id = i === 0 ? id0 : newId('k'); const b = state.bookings[id] || { id }; Object.assign(b, v, { date: d, series: b.series || series, updatedAt: Date.now() }); state.bookings[id] = b; });
+      closeModal(); save(); render(); toast(dates.length > 1 ? `${dates.length} weekly bookings saved.` : 'Booking saved.');
+    },
+    delBooking: (el) => { const b = state.bookings[el.dataset.id]; if (!b) return; const more = b.series ? LL.live(state.bookings).filter((x) => x.series === b.series && x.date > b.date) : [];
+      if (!confirm(more.length ? `Delete this booking and the ${more.length} later ones in the series?` : 'Delete this booking?')) return; [b, ...more].forEach((x) => { x.deleted = true; x.updatedAt = Date.now(); }); closeModal(); save(); render(); },
     planView: (el) => { ui.planView = el.dataset.v; saveUI(); render(); },
     planReport: () => planReport(),
     newLead: () => openModal(leadEditor(null)),
@@ -4371,7 +4496,7 @@ function createAvailabilityForm() {
       if (e.kind === 'rental') {
         e.dates = $('#evDates').value.split(/[,\n]+/).map((x) => LLParse.isoDate(x.trim())).filter(Boolean).sort();
         e.payments = $('#evPays').value.split('\n').map((l) => { const m = l.trim().match(/^(\S+)\s+(.+)$/); return m && LLParse.isoDate(m[1]) ? { due: LLParse.isoDate(m[1]), amount: money(m[2]) } : null; }).filter(Boolean);
-      } else { e.date = $('#evDate').value; e.internal = $('#evInt').checked; e.budget = readBudget(); delete e.income; delete e.cost; }
+      } else { e.date = $('#evDate').value; const ld = $('#evEndDate') ? $('#evEndDate').value : ''; if (ld && ld > e.date) e.endDate = ld; else delete e.endDate; e.internal = $('#evInt').checked; e.budget = readBudget(); delete e.income; delete e.cost; }
       e.updatedAt = Date.now(); state.events[e.id] = e; closeModal(); save(); render(); toast('Saved.');
     },
     delEvent: (el) => { const e = state.events[el.dataset.id]; if (e && confirm('Delete “' + e.title + '”?')) { e.deleted = true; e.updatedAt = Date.now(); closeModal(); save(); render(); } },
@@ -4458,6 +4583,10 @@ function createAvailabilityForm() {
     },
   };
   const CHANGE = {
+    setRoom: (el) => { const f = el.dataset.f, g = el.dataset.g, v = parseFloat(String(el.value).replace(',', '.')); if (!isFinite(v)) return;
+      if (g === 't') state.settings.roomTargets = Object.assign({}, state.settings.roomTargets, { [f]: Math.round(v * 100) });
+      else state.settings.roomPrices = Object.assign({}, state.settings.roomPrices, { [f]: g === 'n' ? v : Math.round(v * 100) });
+      state.settings.updatedAt = Date.now(); save(); render(); },
     setFor: (el) => { const t = state.bank[el.dataset.id]; if (!t) return; t.forMonth = el.value || ''; t.updatedAt = Date.now(); save(); render(); toast(el.value ? `Counts for ${mName(el.value)} in Cash flow.` : 'Back to automatic.'); },
     setRent: (el) => { state.settings.rentMonthly = money(el.value) || 0; state.settings.updatedAt = Date.now(); save(); render(); toast(state.settings.rentMonthly ? 'Rent set.' : 'Rent from the bank again.'); },
     actSet: (el) => {
@@ -4514,6 +4643,8 @@ function createAvailabilityForm() {
     if (el.dataset.act === 'fold' && e.target.closest('.q')) el = e.target.closest('.q');
     const f = ACT[el.dataset.act]; if (f) { e.preventDefault(); f(el, e); }
   });
+  document.addEventListener('input', (e) => { if (e.target.closest('[data-calc-bk]') && $('#bkCalc')) $('#bkCalc').innerHTML = bkCalcText(readBooking()); });
+  document.addEventListener('change', (e) => { if (e.target.closest('[data-calc-bk]') && $('#bkCalc')) $('#bkCalc').innerHTML = bkCalcText(readBooking()); });
   document.addEventListener('input', (e) => { if (e.target.closest('[data-calc]')) { const box = $('#bgCalc'), id = $('[data-act=saveEvent]') && $('[data-act=saveEvent]').dataset.id; const base = (id && state.events[id]) || { date: $('#evDate') ? $('#evDate').value : today() }; if (box) box.innerHTML = budgetCalc(Object.assign({}, base, { date: $('#evDate') ? $('#evDate').value || base.date : base.date, budget: readBudget() })); } });
   document.addEventListener('change', (e) => { const el = e.target.closest('[data-act]'); if (!el) return; const f = CHANGE[el.dataset.act]; if (f) f(el); });
 
