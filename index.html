@@ -858,7 +858,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.7';
+  const APP_VERSION = '1.9.8';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -2937,7 +2937,7 @@ function createAvailabilityForm() {
   const SECTIONS = [
     { k: 'business', label: 'Business', pages: [['overview', 'Overview'], ['plan', 'Action plan'], ['cashflow', 'Cash flow'], ['tx', 'Transactions']] },
     { k: 'growth', label: 'Growth', pages: [['growth', 'Clients'], ['sales', 'Sales']] },
-    { k: 'planning', label: 'Planning', pages: [['schedule', 'Schedule'], ['rooms', '<span class="lg">Movement Room / Community Area</span><span class="sm-only">Rooms</span>'], ['events', 'Events'], ['team', 'Team']] },
+    { k: 'planning', label: 'Planning', pages: [['schedule', 'Schedule'], ['rooms', '<span class="lg">Movement Room / Community Area</span><span class="sm-only">Rooms</span>'], ['team', 'Team']] },
     { k: 'setup', label: 'Setup', pages: [['import', 'Import'], ['settings', 'Settings'], ['help', 'Help']] },
   ];
   const PAGES = SECTIONS.flatMap((x) => x.pages);
@@ -2960,12 +2960,13 @@ function createAvailabilityForm() {
     if (Lock.isLocked()) { $('#nav').innerHTML = ''; $('#main').innerHTML = viewLock(); afterRender(); return; }
     LLS.repairPlans(state);
     if (LL.matchBills(state)) save(true);
+    if (ui.page === 'events') ui.page = 'rooms';
     agg = LL.aggregate(state, today());
     const sec = sectionOf(ui.page);
     $('#secnav').innerHTML = SECTIONS.map((x) => `<button class="sec${x.k === sec.k ? ' on' : ''}" data-act="section" data-v="${x.k}">${ICONS[x.k]}<span>${x.label}</span>${x.k === 'business' && unsorted().length ? '<i class="sdot"></i>' : ''}</button>`).join('');
     $('#nav').innerHTML = sec.pages.map(([k, l]) => `<button class="tab${ui.page === k ? ' on' : ''}" data-act="page" data-v="${k}">${l}${k === 'tx' && unsorted().length ? ` <span class="dot">${unsorted().length}</span>` : ''}</button>`).join('');
     const empty = !Object.keys(state.bank).length && !Object.keys(state.sales).length;
-    const views = { plan: viewPlan, overview: viewOverview, cashflow: viewCashflow, sales: viewSales, growth: viewGrowth, events: viewEvents, rooms: viewRooms, team: viewTeam, schedule: viewSchedule, tx: viewTx, import: viewImport, settings: viewSettings, help: viewHelp };
+    const views = { plan: viewPlan, overview: viewOverview, cashflow: viewCashflow, sales: viewSales, growth: viewGrowth, events: viewRooms, rooms: viewRooms, team: viewTeam, schedule: viewSchedule, tx: viewTx, import: viewImport, settings: viewSettings, help: viewHelp };
     const v = empty && !['import', 'settings', 'help', 'schedule', 'events', 'rooms'].includes(ui.page) ? viewWelcome() : (views[ui.page] || viewOverview)();
     $('#main').innerHTML = v + `<div class="arrange-foot">${ui.arrange ? '<button class="btn sm primary" data-act="arrange">Done arranging</button> <button class="btn sm ghost" data-act="arrangeReset">Reset order</button>' : '<button class="btn sm ghost" data-act="arrange">Arrange boxes</button>'}</div>`;
     decorateBoxes();
@@ -4067,7 +4068,9 @@ function createAvailabilityForm() {
   function viewRooms() {
     const t = today(), months4 = [0, 1, 2, 3].map((i) => LL.addMonths(LL.mk(t), i));
     if (!months4.includes(ui.evMonth)) ui.evMonth = months4[0];
-    return roomCards(ui.evMonth, months4);
+    const rc = roomCards(ui.evMonth, months4), iCafe = rc.indexOf('<div class="card" data-box="cafe">');
+    const ev = viewEvents(), iCal = ev.indexOf('<div class="card" data-box="calendar">'), iAfter = ev.indexOf('<div class="card">', iCal + 10);
+    return rc.slice(0, iCafe) + ev.slice(iCal, iAfter) + rc.slice(iCafe) + ev.slice(iAfter);
   }
   function viewEvents() {
     const t = today();
@@ -4442,7 +4445,7 @@ function createAvailabilityForm() {
       <li><b>Export for team</b> → Print / save as PDF, or copy the text for WhatsApp. Then create the classes in Eversports.</li></ol>
       <p><b>Availability form:</b> Schedule → More → <i>Google Form script</i>. It builds a form with a grid: days down the side, six time windows across (Early 6:30–8:00, Morning 8–10, Late morning 10–12:30, Afternoon 12:30–17, Evening 17–18:30, Late evening 18:30–21), plus max classes per week and <i>Dates I'm away</i>. A class counts as possible if it <b>starts</b> inside a ticked window. Run the script once in script.google.com and send the link to the team. Each month: in the answers sheet File → Download → CSV, then <b>Import availability</b> on the Schedule page (pick the month first).</p>
       <p><b>Rooms:</b> red = ${esc(LLS.rooms(state)[0])}, blue = ${esc(LLS.rooms(state)[1] || '')}. An orange ring means two things are booked in the same room at the same time.</p>`)}
-    ${sec('events', 'Events & room rentals', `<p><b>Events</b> (Planning → Events): add workshops, parties, get-togethers with date, time, room and notes. They appear in the Schedule. <b>＋ Add to Google Calendar</b> in an event opens Google Calendar with everything filled in.</p>
+    ${sec('events', 'Events & room rentals', `<p><b>Events</b> (Planning → Movement Room / Community Area): add workshops, parties, get-togethers with date, time, room and notes. They appear in the Schedule. <b>＋ Add to Google Calendar</b> in an event opens Google Calendar with everything filled in.</p>
       <p><b>Budget:</b> ticket price and people, catering (per person and/or fixed), the Lagree class (the instructor's rate, €0 if unpaid), other costs and other income. The app shows the result, costs per person and how many people you need to break even, live while you type. The money goes into the forecast in the event's month; after the event the real numbers from Eversports and the bank take over. Link the Eversports ticket to see how many were actually sold.</p>
       <p><b>Found in Eversports:</b> one-off classes (pop-ups, specials) that aren't a regular class type. <i>Add</i> puts them in your events with tickets and revenue; <i>Ignore</i> hides them.</p>
       <p><b>Room rentals</b> (e.g. a teacher renting a room on Saturdays) block the room on each booked date, and the agreed payments appear in the forecast in the month they're due.</p>
