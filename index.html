@@ -857,7 +857,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.2';
+  const APP_VERSION = '1.9.3';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -1506,11 +1506,17 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       const total = (e.payments || []).reduce((a, p) => a + (+p.amount || 0), 0), per = total / e.dates.length;
       for (const d of e.dates) if (mk(d) === m) items.push({ kind: 'rental', e, date: d, who: e.title, type: 'agreement', hours: (hm(e.end) - hm(e.start)) / 60 || 0, value: Math.round(per) });
     }
+    // our own events in the Movement Room: their expected result (tickets + other income − costs) counts for the room too
+    for (const e of live(state.events || {})) if (e.kind !== 'rental' && e.date && mk(e.date) === m && /movement/i.test(e.room || '')) {
+      const nd = e.endDate && e.endDate > e.date ? Math.round((new Date(e.endDate) - new Date(e.date)) / 864e5) + 1 : 1;
+      items.push({ kind: 'event', e, date: e.date, who: e.title, type: 'ourevent', hours: Math.max(0, (hm(e.end) - hm(e.start)) / 60) * nd, value: Math.round(eventBudget(state, e).result) });
+    }
     items.sort((a, b) => (a.date < b.date ? -1 : 1));
     const rent = items.filter((x) => x.type !== 'own');
+    const fromEvents = items.filter((x) => x.type === 'ourevent').reduce((a, x) => a + x.value, 0);
     const booked = rent.reduce((a, x) => a + x.value, 0), hours = rent.reduce((a, x) => a + x.hours, 0);
     const C = roomCfg(state);
-    return { m, items, booked, hours, target: C.targets.movement, open: Math.max(0, C.targets.movement - booked), cafeTarget: C.targets.cafe, prices: C.prices };
+    return { m, items, booked, fromEvents, hours, target: C.targets.movement, open: Math.max(0, C.targets.movement - booked), cafeTarget: C.targets.cafe, prices: C.prices };
   }
 
   // ---------- action plan ----------
@@ -3942,7 +3948,7 @@ function createAvailabilityForm() {
   // ---------- Events ----------
   // ---------- Rooms: Movement Room & Community Area ----------
   const BTYPES = [['event', 'Event / one-off (price list)'], ['regular', 'Weekly regular (price list)'], ['special', 'Special price (set below)'], ['own', 'Our own event (no rent)']];
-  const btLabel = (t) => ({ event: 'one-off', regular: 'regular', special: 'special price', own: 'own event', agreement: 'agreement' }[t] || t);
+  const btLabel = (t) => ({ event: 'one-off', regular: 'regular', special: 'special price', own: 'own event', agreement: 'agreement', ourevent: 'our event · expected result' }[t] || t);
   function roomCards(EM, months4) {
     const R = LL.roomMonth(state, EM), P = R.prices;
     const pct = R.target ? Math.min(100, Math.round((R.booked / R.target) * 100)) : 0;
@@ -3954,9 +3960,9 @@ function createAvailabilityForm() {
     const br = LL.live(state.tenants).find((x) => /brunos/i.test(x.name)), brSt = br ? LL.tenantStatus(state, br, today()) : null;
     const row = (x) => `<button class="omrow" data-act="${x.kind === 'booking' ? 'editBooking' : 'editEvent'}" data-id="${x.kind === 'booking' ? x.b.id : x.e.id}"><span><b>${dShort(x.date)}</b> · ${esc(x.who)}<br><span class="small muted">${x.kind === 'booking' ? `${x.b.start || ''}${x.b.end ? '–' + x.b.end : ''} · ` : ''}${x.hours ? nfh.format(x.hours) + ' h · ' : ''}${btLabel(x.type)}${x.paid ? ' · <span class="okc">paid</span>' : ''}</span></span><span class="b ${x.type === 'own' ? 'muted' : ''}">${x.type === 'own' ? '—' : eur(x.value)}</span></button>`;
     return `<div class="card" data-box="room">
-      <div class="row between wrap"><h2>Movement Room · ${mName(EM, true)}${help('Everything booked in the Movement Room this month against the target (its share of the rent). Log a rental as soon as it is booked, not when it is paid: then you see early how much is still open. Prices come from the price list (Settings → Room rental), unless you set a special price. Our own events block the room but do not count as rent.')}</h2>
+      <div class="row between wrap"><h2>Movement Room · ${mName(EM, true)}${help('Everything booked in the Movement Room this month against the target (its share of the rent). Log a rental as soon as it is booked, not when it is paid: then you see early how much is still open. Prices come from the price list (Settings → Room rental), unless you set a special price. Rentals count with their price; our own events in the Movement Room (Events, room = Movement Room) count with their expected result from the budget (tickets + other income − catering, instructor and other costs). Bookings of the type \'our own event\' only block the room.')}</h2>
         <div class="row gap wrap"><div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div><button class="btn sm primary" data-act="newEntry">+ New</button></div></div>
-      <div class="kpis"><div><b>${eur(R.target)}</b><span>target (room's share of the rent)</span></div><div><b class="${R.booked >= R.target ? 'okc' : ''}">${eur(R.booked)}</b><span>booked · ${nfh.format(R.hours)} h</span></div><div><b class="${R.open ? 'negc' : 'okc'}">${!R.target ? '—' : R.open ? eur(R.open) : '✓'}</b><span>${!R.target ? 'set the target and prices in Settings → Room rental' : R.open ? `still open ≈ ${evOpen} event${evOpen === 1 ? '' : 's'} (3 h) or ${String(hrsOpen).replace('.', ',')} h` : 'target reached'}</span></div><div><b>${eur(avgRate)}</b><span>average per booked hour</span></div></div>
+      <div class="kpis"><div><b>${eur(R.target)}</b><span>target (room's share of the rent)</span></div><div><b class="${R.booked >= R.target ? 'okc' : ''}">${eur(R.booked)}</b><span>booked · ${nfh.format(R.hours)} h${R.fromEvents ? `<br>rentals ${eur(R.booked - R.fromEvents)} · our events ${eur(R.fromEvents)}` : ''}</span></div><div><b class="${R.open ? 'negc' : 'okc'}">${!R.target ? '—' : R.open ? eur(R.open) : '✓'}</b><span>${!R.target ? 'set the target and prices in Settings → Room rental' : R.open ? `still open ≈ ${evOpen} event${evOpen === 1 ? '' : 's'} (3 h) or ${String(hrsOpen).replace('.', ',')} h` : 'target reached'}</span></div><div><b>${eur(avgRate)}</b><span>average per booked hour</span></div></div>
       <div class="meter"><span style="width:${pct}%"></span></div>
       ${R.items.length ? R.items.map(row).join('') : '<p class="muted small">Nothing booked yet this month.</p>'}
       <p class="muted small mt">Price list: one-off ${eur(P.std)}/h (weekends min. ${String(P.weekendMin).replace('.', ',')} h, weekdays min. ${String(P.minHours).replace('.', ',')} h) · weekly regulars ${eur(P.regular)}/h · half day ${eur(P.half)} · full day ${eur(P.full)}. <button class="linkish inline" data-act="page" data-v="settings">Change</button></p>
@@ -4037,6 +4043,7 @@ function createAvailabilityForm() {
     const dataIdeas = LL.eventIdeas(state, agg, snap);
     const mine = (state.settings.ideas || []).filter((i) => !i.deleted);
     const evCard = (e) => `<button class="evrow" data-act="editEvent" data-id="${e.id}"><span class="evd"><b>${evRange(e)}</b><em>${e.date ? DAYS[LLS.weekday(e.date)] + (e.endDate && e.endDate > e.date ? '–' + DAYS[LLS.weekday(e.endDate)] : '') : ''}</em></span><span class="evb"><b><i class="dot ${roomClass(e.room)}"></i>${esc(e.title)}</b><span class="muted small">${[e.start ? e.start + (e.end ? '–' + e.end : '') : '', e.room ? e.room.replace(/^The /, '') : '', e.internal ? 'internal' : 'public'].filter(Boolean).join(' · ')}</span>${e.notes ? `<span class="small">${esc(e.notes).slice(0, 160)}${e.notes.length > 160 ? '…' : ''}</span>` : ''}</span><span class="eva">${(() => { const r = LL.eventBudget(state, e, feeR()); return (r.sold ? `<span class="okc">${r.sold} sold · ${eur(r.revenue)}</span>` : '') + (r.tickets || r.costs || r.extra ? `<span class="${r.result < 0 ? 'neg' : 'pos'}">${r.result < 0 ? '' : '+'}${eur(r.result)}</span><span class="muted small">${e.date && e.date < today() ? 'planned' : 'expected'}</span>` : ''); })()}</span></button>`;
+    const bkCard = (b) => `<button class="evrow" data-act="editBooking" data-id="${b.id}"><span class="evd"><b>${(+b.date.slice(8, 10)) + '.' + (+b.date.slice(5, 7)) + '.'}</b><em>${DAYS[LLS.weekday(b.date)]}</em></span><span class="evb"><b><i class="dot rc2"></i>${esc(b.renter || 'Room rental')}</b><span class="muted small">${[b.start ? b.start + (b.end ? '–' + b.end : '') : '', 'Movement Room', b.type === 'own' ? 'blocked' : 'room rental'].filter(Boolean).join(' · ')}</span>${b.note ? `<span class="small">${esc(b.note)}</span>` : ''}</span><span class="eva">${b.type === 'own' ? '' : `<b class="okc">+${eur(LL.bookingPrice(state, b))}</b><span class="small muted">${b.paid ? 'paid' : 'rent'}</span>`}</span></button>`;
     const months4 = [0, 1, 2, 3].map((i) => LL.addMonths(LL.mk(t), i));
     if (!months4.includes(ui.evMonth)) ui.evMonth = months4[0];
     const EM = ui.evMonth, first = EM + '-01', lead = LLS.weekday(first), nd = LLS.datesOf(EM).length;
@@ -4052,8 +4059,8 @@ function createAvailabilityForm() {
       <ul class="callist">${monthList.map((x) => `<li><button class="linkish" data-act="${x.act}" data-id="${x.id}"><i class="dot ${x.rc}"></i><b>${x.to > x.from ? dShort(x.from) + '–' + dShort(x.to) : dShort(x.from)}</b> ${esc(x.title)}${x.start ? ` · ${x.start}${x.end ? '–' + x.end : ''}` : ''}</button></li>`).join('') || '<li class="muted">Nothing this month.</li>'}</ul>
     </div>
     <div class="card">
-      <div class="row between wrap"><h2>Upcoming events${help('Events show up in the Schedule so rooms don\'t get double-booked. Expected income and costs go into the forecast.')}</h2><button class="btn sm primary" data-act="newEntry">+ New</button></div>
-      <div class="evlist">${up.map(evCard).join('') || '<p class="muted">Nothing planned yet.</p>'}</div>
+      <div class="row between wrap"><h2>Upcoming events & room rentals${help('Events show up in the Schedule so rooms don\'t get double-booked. Expected income and costs go into the forecast.')}</h2><button class="btn sm primary" data-act="newEntry">+ New</button></div>
+      <div class="evlist">${(() => { const bk = LL.live(state.bookings).filter((b) => b.date >= t).map((b) => ({ d: b.date, h: bkCard(b) })); const all = [...up.map((e) => ({ d: e.date || '9', h: evCard(e) })), ...bk].sort((a, b) => (a.d < b.d ? -1 : 1)); return all.map((x) => x.h).join('') || '<p class="muted">Nothing planned yet.</p>'; })()}</div>
       ${past.length ? `<details class="mt"><summary class="muted small">Past events (${past.length})</summary><div class="evlist">${past.reverse().map(evCard).join('')}</div></details>` : ''}
     </div>
     ${(() => { const f = LL.foundEvents(state); return f.length ? `<div class="card" data-box="found"><h2>Found in Eversports${help('One-off classes in your Eversports data that aren\'t a regular class type: pop-ups, specials, get-togethers. Add them to keep the event history complete (tickets and revenue come from the sales report), or ignore them.')}</h2>
