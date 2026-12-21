@@ -470,6 +470,7 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .gt { font-weight: 600; opacity: .85; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--room3); margin-right: 4px; vertical-align: 1px; } .dot.rc1 { background: var(--room1); } .dot.rc2 { background: var(--room2); }
 :root[data-theme="dark"] .gbar:not(.int) { color: #1B1B1B; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gbar:not(.int) { color: #1B1B1B; } }
+.mstrips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 4px 0 12px; } .mstrip { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 12.5px var(--sans); cursor: pointer; } .mstrip.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .mstrip b { font-size: 13.5px; margin-bottom: 2px; } .mstrip span { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); } .mstrip em { font-style: normal; font-weight: 600; } @media (max-width: 760px) { .mstrips { grid-template-columns: 1fr 1fr; } }
 .choose2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .choice { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; } .choice:hover { border-color: var(--accent); } .choice b { font-size: 15px; }
 @media (max-width: 520px) { .choose2 { grid-template-columns: 1fr; } }
 .cdh { font: 600 11.5px var(--sans); color: var(--muted); text-align: center; padding: 2px 0; }
@@ -857,7 +858,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.3';
+  const APP_VERSION = '1.9.4';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -952,8 +953,27 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     for (const k of COLLS) s[k] = s[k] || {};
     s.settings.slots = s.settings.slots || []; s.settings.patches = s.settings.patches || []; s.settings.classTypes = s.settings.classTypes || []; s.settings.ideas = s.settings.ideas || []; s.settings.targets = Object.assign({ conv30: 35, commit30: 20, trials: 150, returning: 180, avgBooked: 6, membership: 300000, newsletter: 40 }, s.settings.targets || {}); s.settings.vatMode = s.settings.vatMode || 'monthly';
     if (!s.settings.rooms || !s.settings.rooms.length) s.settings.rooms = ['The Lagree Room', 'The Movement Room'];
+    rentalsToBookings(s);
     s.schema = SCHEMA;
     return s;
+  }
+
+  // old-style room rentals (one record with many dates + payments) become normal bookings, one per date
+  function rentalsToBookings(s) {
+    const lastBank = Object.values(s.bank || {}).reduce((a, t) => (t.date > a ? t.date : a), '');
+    for (const e of Object.values(s.events || {})) {
+      if (e.deleted || e.kind !== 'rental' || !(e.dates || []).length) continue;
+      const dates = e.dates.slice().sort(), pays = (e.payments || []).slice().sort((a, b) => (a.due < b.due ? -1 : 1));
+      const total = pays.reduce((a, p) => a + (+p.amount || 0), 0), per = total ? Math.round(total / dates.length) : 0;
+      // payments cover the dates in order; a date counts as paid once its payment was due before the last bank day
+      const paidUpTo = []; let i = 0;
+      for (const p of pays) { const n = per ? Math.round(p.amount / per) : 0; for (let k = 0; k < n && i < dates.length; k++, i++) paidUpTo[i] = p.due <= lastBank; }
+      dates.forEach((d, j) => {
+        const id = 'k-' + e.id + '-' + d; if (s.bookings[id]) return;
+        s.bookings[id] = { id, renter: String(e.title || 'Room rental').replace(/^room rental\s*[·:-]\s*/i, ''), type: 'special', price: per, date: d, start: e.start || '', end: e.end || '', paid: !!paidUpTo[j], note: j === 0 ? (e.notes || '') : '', series: e.id, updatedAt: Date.now() };
+      });
+      e.deleted = true; e.updatedAt = Date.now();
+    }
   }
 
   // ---------- small utils ----------
@@ -1113,6 +1133,11 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       const t = bank.find((x) => !used.has(x.id) && x._c.cat === 'rental_in' && Math.abs(x.amount - p.amount) <= 100 && Math.abs(new Date(x.date) - new Date(p.due)) <= 20 * 864e5);
       if (t) { used.add(t.id); out.set(t.id, mk(p.due)); }
     }
+    { const grp = {};
+      for (const b of live(state.bookings || {})) if (b.type !== 'own' && +b.price > 0) { const k = (b.renter || '') + '|' + mk(b.date); grp[k] = (grp[k] || 0) + +b.price; }
+      for (const [k, amt] of Object.entries(grp)) { const m = k.split('|').pop(), due = m + '-01';
+        const t = bank.find((x) => !used.has(x.id) && x._c.cat === 'rental_in' && Math.abs(x.amount - amt) <= 100 && Math.abs(new Date(x.date) - new Date(due)) <= 20 * 864e5);
+        if (t) { used.add(t.id); out.set(t.id, m); } } }
     // refunds: back to the month of the purchase they undo
     const mkey = (p) => norm(p).replace(/[^a-z0-9]/g, '').slice(0, 6);
     for (const r of bank) {
@@ -3955,8 +3980,11 @@ function createAvailabilityForm() {
     const avgRate = R.hours ? R.booked / R.hours : P.std;
     const hrsOpen = R.open ? Math.ceil(R.open / Math.max(1, P.std) * 2) / 2 : 0;
     const evOpen = R.open ? Math.ceil(R.open / Math.max(1, Math.round(3 * P.std))) : 0;
-    const cafeT = LL.live(state.tenants).filter((x) => !x.writtenOff && x.payFrom && (!x.endDate || x.endDate >= EM + '-01') && x.from && x.from <= LLS.datesOf(EM).slice(-1)[0]);
-    const cafeIn = cafeT.reduce((a, x) => a + LL.tenantDue(x, EM), 0);
+    const cafeOf = (M) => { const ts = LL.live(state.tenants).filter((x) => !x.writtenOff && x.payFrom && (!x.endDate || x.endDate >= M + '-01') && x.from && x.from <= LLS.datesOf(M).slice(-1)[0]); return { ts, inc: ts.reduce((a, x) => a + LL.tenantDue(x, M), 0) }; };
+    const { ts: cafeT, inc: cafeIn } = cafeOf(EM);
+    const nav = `<div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div>`;
+    const strip = months4.map((M) => { const c = cafeOf(M), r = LL.roomMonth(state, M), gap = c.inc - R.cafeTarget, both = r.booked + c.inc - R.target - R.cafeTarget;
+      return `<button class="mstrip${M === EM ? ' on' : ''}" data-act="evMonthSet" data-v="${M}"><b>${mName(M, true)}</b><span>Café space <em class="${gap < 0 ? 'negc' : 'okc'}">${gap < 0 ? '−' + eur(-gap) : '✓'}</em></span><span>Movement <em class="${r.booked < r.target ? 'negc' : 'okc'}">${r.target ? eur(r.booked) + ' / ' + eur(r.target) : eur(r.booked)}</em></span><span>Both <em class="${both < 0 ? 'negc' : 'okc'}">${eurS(both)}</em></span></button>`; }).join('');
     const br = LL.live(state.tenants).find((x) => /brunos/i.test(x.name)), brSt = br ? LL.tenantStatus(state, br, today()) : null;
     const row = (x) => `<button class="omrow" data-act="${x.kind === 'booking' ? 'editBooking' : 'editEvent'}" data-id="${x.kind === 'booking' ? x.b.id : x.e.id}"><span><b>${dShort(x.date)}</b> · ${esc(x.who)}<br><span class="small muted">${x.kind === 'booking' ? `${x.b.start || ''}${x.b.end ? '–' + x.b.end : ''} · ` : ''}${x.hours ? nfh.format(x.hours) + ' h · ' : ''}${btLabel(x.type)}${x.paid ? ' · <span class="okc">paid</span>' : ''}</span></span><span class="b ${x.type === 'own' ? 'muted' : ''}">${x.type === 'own' ? '—' : eur(x.value)}</span></button>`;
     return `<div class="card" data-box="room">
@@ -3967,8 +3995,9 @@ function createAvailabilityForm() {
       ${R.items.length ? R.items.map(row).join('') : '<p class="muted small">Nothing booked yet this month.</p>'}
       <p class="muted small mt">Price list: one-off ${eur(P.std)}/h (weekends min. ${String(P.weekendMin).replace('.', ',')} h, weekdays min. ${String(P.minHours).replace('.', ',')} h) · weekly regulars ${eur(P.regular)}/h · half day ${eur(P.half)} · full day ${eur(P.full)}. <button class="linkish inline" data-act="page" data-v="settings">Change</button></p>
     </div>
-    <div class="card" data-box="cafe"><h2>Community Area · café space · ${mName(EM, true)}${help('The café/foyer space can only be rented to a tenant for a fixed monthly rent, not by the hour. Its share of the rent is the target; until a new tenant signs, it is a gap.')}</h2>
-      <div class="kpis"><div><b>${eur(R.cafeTarget)}</b><span>its share of the rent</span></div><div><b>${eur(cafeIn)}</b><span>${cafeT.length ? cafeT.map((x) => esc(x.name)).join(', ') : 'no café tenant'}</span></div><div><b class="${R.cafeTarget - cafeIn > 0 ? 'negc' : 'okc'}">${R.cafeTarget - cafeIn > 0 ? '−' + eur(R.cafeTarget - cafeIn) : '✓'}</b><span>gap this month</span></div>${brSt && brSt.owed ? `<div><b class="warnc">${eur(brSt.owed)}</b><span>Brunos still owes (not counted as income)</span></div>` : ''}<div><b class="${R.booked + cafeIn - R.target - R.cafeTarget < 0 ? 'negc' : 'okc'}">${eurS(R.booked + cafeIn - R.target - R.cafeTarget)}</b><span>both spaces together vs. their ${eur(R.target + R.cafeTarget)} of the rent</span></div></div>
+    <div class="card" data-box="cafe"><div class="row between wrap"><h2>Community Area · café space · ${mName(EM, true)}${help('The café/foyer space can only be rented to a tenant for a fixed monthly rent, not by the hour. Its share of the rent is the target; until a new tenant signs, it is a gap. The strip at the bottom shows both spaces for the next months; tap a month to see it.')}</h2>${nav}</div>
+      <div class="kpis"><div><b>${eur(R.cafeTarget)}</b><span>its share of the rent</span></div><div><b>${eur(cafeIn)}</b><span>${cafeT.length ? cafeT.map((x) => esc(x.name)).join(', ') : 'no café tenant'}</span></div><div><b class="${R.cafeTarget - cafeIn > 0 ? 'negc' : 'okc'}">${R.cafeTarget - cafeIn > 0 ? '−' + eur(R.cafeTarget - cafeIn) : '✓'}</b><span>gap this month</span></div>${brSt && brSt.owed ? `<div><b class="warnc">${eur(brSt.owed)}</b><span>Brunos still owes (not counted as income)</span></div>` : ''}</div>
+      <div class="mstrips">${strip}</div>
       <p class="muted small">A new café tenant goes in Settings → Tenants; from their start date the rent shows here and in the forecast.</p></div>`;
   }
   function bookingEditor(b, dateDefault) {
@@ -4565,6 +4594,7 @@ function createAvailabilityForm() {
     },
     ignoreFound: (el) => { state.settings.evIgnore = [...(state.settings.evIgnore || []), el.dataset.v]; state.settings.updatedAt = Date.now(); save(); render(); },
     newEvent: () => openModal(eventEditor(null)),
+    evMonthSet: (el) => { ui.evMonth = el.dataset.v; saveUI(); render(); },
     newEntry: (el) => openModal(entryChooser(el.dataset.d || '')),
     newEventOn: (el) => { openModal(eventEditor(null)); if (el.dataset.d && $('#evDate')) $('#evDate').value = el.dataset.d; },
     newBookingOn: (el) => openModal(bookingEditor(null, el.dataset.d || (ui.evMonth && ui.evMonth > LL.mk(today()) ? ui.evMonth + '-01' : today()))),
