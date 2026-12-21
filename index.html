@@ -433,6 +433,7 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .gc.open { border-style: dashed; border-color: var(--neg); border-left-style: solid; }
 .gc.open b { color: var(--neg); font-style: italic; font-weight: 500; }
 .gc.conf { box-shadow: 0 0 0 2px var(--warn); }
+.awayline { margin: 8px 0 4px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--neg) 9%, var(--surface)); font-size: 13.5px; } .xs { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0 2px; margin-left: 1px; } .xs:hover { color: var(--neg); } .nowrap { white-space: nowrap; }
 .awdot { font-style: normal; font-size: 10px; font-weight: 600; color: #fff; background: var(--neg); border-radius: 6px; padding: 0 5px; margin-left: 3px; vertical-align: 1px; }
 .gc.ev { background: var(--surface); border-left-style: double; border-left-width: 5px; }
 .gc.ev b { color: var(--accent); }
@@ -859,7 +860,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.11';
+  const APP_VERSION = '1.9.12';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -2663,7 +2664,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 
   // ---------- the Google Form, built from the current timetable ----------
   function formScript(state, months) {
-    const names = state.settings.instructors.filter((i) => !i.deleted && i.active !== false).map((i) => i.name).sort((a, b) => a.localeCompare(b));
+    const names = state.settings.instructors.filter((i) => !i.deleted && i.active !== false && !i.noForm).map((i) => i.name).sort((a, b) => a.localeCompare(b));
     const studio = state.settings.studioName || 'Studio';
     const J = (x) => JSON.stringify(x);
     return `/**
@@ -3863,7 +3864,7 @@ function createAvailabilityForm() {
     const evs = mons.flatMap((m) => eventsOn(m)).filter((e) => dates.includes(e.date));
     const av = LL.live(state.avail).filter((a) => a.month === M);
     const team = state.settings.instructors.filter((i) => !i.deleted && i.active !== false);
-    const missing = team.filter((i) => !av.some((a) => a.ins === i.id) && i.status !== 'excluded');
+    const missing = team.filter((i) => !av.some((a) => a.ins === i.id) && i.status !== 'excluded' && !i.noForm);
     const monthCls = LLS.liveClasses(LLS.ensurePlan(state, M)).filter((c) => LLS.kindOf(state, c.title) !== 'rental');
     const open = monthCls.filter((c) => !c.ins).length;
     const avAll = {}; for (const a of LL.live(state.avail)) avAll[a.month + '|' + a.ins] = a;
@@ -3952,12 +3953,12 @@ function createAvailabilityForm() {
         </div></details></div></div>
       <div class="weeknav"><button class="btn sm" data-act="schedWeek" data-d="-7" aria-label="Previous week" ${W <= wFirst ? 'disabled' : ''}>‹</button><b>${+dates[0].slice(8, 10)}.${+dates[0].slice(5, 7)}. – ${+dates[6].slice(8, 10)}.${+dates[6].slice(5, 7)}.${dates[6].slice(0, 4)}</b><button class="btn sm" data-act="schedWeek" data-d="7" ${W >= wLast ? 'disabled' : ''} aria-label="Next week">›</button>
         <span class="chips">${months.map((m) => `<button class="chip${mons.includes(m) ? ' on' : ''}" data-act="schedMonth" data-v="${m}">${mName(m)}</button>`).join('')}</span></div>
-      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${awayMonth.length ? `<span class="negc">${awayMonth.length} class${awayMonth.length === 1 ? '' : 'es'} in ${mName(M)} with someone who is away that day (${[...new Set(awayMonth.map((c) => insName(c.ins)))].map(esc).join(', ')}).</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
-      ${av.length && (open || fixable.length) ? `<p class="row gap wrap">${open ? '<button class="btn sm primary" data-act="propose">Fill open classes from these answers</button>' : ''}${fixable.length ? `<button class="btn sm${open ? '' : ' primary'}" data-act="proposeFix">Give the ${fixable.length} class${fixable.length === 1 ? '' : 'es'} with someone away to someone else</button>` : ''}</p>` : ''}
-      ${awayMonth.length > fixable.length ? `<p class="small muted">${awayMonth.length - fixable.length} of the classes with someone away ${awayMonth.length - fixable.length === 1 ? 'comes' : 'come'} from Eversports with the instructor already set: change ${awayMonth.length - fixable.length === 1 ? 'it' : 'them'} in Eversports.</p>` : ''}
       ${(() => { const inM = (x) => (x.away || []).filter((d) => LL.mk(d) === M).sort();
         const runs = (ds) => { const out = []; for (const d of ds) { const l = out[out.length - 1]; if (l && (new Date(d) - new Date(l[1])) === 864e5) l[1] = d; else out.push([d, d]); } return out.map(([a, b]) => (a === b ? `${+a.slice(8, 10)}.${+a.slice(5, 7)}.` : `${+a.slice(8, 10)}.–${+b.slice(8, 10)}.${+b.slice(5, 7)}.`)).join(', '); };
-        const aw = av.filter((x) => inM(x).length); return aw.length ? `<p class="small muted">Away in ${mName(M)}: ${aw.map((x) => `<b>${esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')}</b> ${runs(inM(x))}`).join(' · ')}</p>` : ''; })()}
+        const aw = av.filter((x) => inM(x).length); return av.length ? `<p class="awayline"><b>Away in ${mName(M)}:</b> ${aw.length ? aw.map((x) => `${esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')} ${runs(inM(x))}`).join(' · ') : 'nobody so far'}</p>` : ''; })()}
+      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${awayMonth.length ? `<span class="negc">${awayMonth.length} class${awayMonth.length === 1 ? '' : 'es'} in ${mName(M)} with someone who is away that day (${[...new Set(awayMonth.map((c) => insName(c.ins)))].map(esc).join(', ')}).</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => `<span class="nowrap">${esc(i.name)}<button class="xs" data-act="noForm" data-id="${i.id}" title="${esc(i.name)} doesn't need to fill out the form" aria-label="${esc(i.name)} doesn't need to fill out the form">×</button></span>`).join(', ')}` : ''}.` : ''}</p>
+      ${av.length && (open || fixable.length) ? `<p class="row gap wrap">${open ? '<button class="btn sm primary" data-act="propose">Fill open classes from these answers</button>' : ''}${fixable.length ? `<button class="btn sm${open ? '' : ' primary'}" data-act="proposeFix">Give the ${fixable.length} class${fixable.length === 1 ? '' : 'es'} with someone away to someone else</button>` : ''}</p>` : ''}
+      ${awayMonth.length > fixable.length ? `<p class="small muted">${awayMonth.length - fixable.length} of the classes with someone away ${awayMonth.length - fixable.length === 1 ? 'comes' : 'come'} from Eversports with the instructor already set: change ${awayMonth.length - fixable.length === 1 ? 'it' : 'them'} in Eversports.</p>` : ''}
       <div class="legend"><span><i class="sw r1"></i>${esc(LLS.rooms(state)[0].replace(/^The /, ''))}</span><span><i class="sw r2"></i>${esc((LLS.rooms(state)[1] || '').replace(/^The /, ''))}</span><span><i class="sw open-sw"></i>no instructor</span><span><i class="sw pub-sw"></i>event</span></div>
       ${grid}
     </div>`;
@@ -4391,6 +4392,7 @@ function createAvailabilityForm() {
           <label><span>Paid via</span><select data-act="insSet" data-id="${i.id}" data-f="payVia" ${i.status !== 'paid' ? 'disabled' : ''}><option value="payroll"${i.payVia !== 'invoice' ? ' selected' : ''}>Payroll</option><option value="invoice"${i.payVia === 'invoice' ? ' selected' : ''}>Invoice</option></select></label>
           <label class="f-bank"><span>Bank name</span><input class="in" value="${esc((i.bankNames || []).join(', '))}" data-act="insSet" data-id="${i.id}" data-f="bankNames" placeholder="as on the statement" ${i.status !== 'paid' ? 'disabled' : ''}></label>
           <label class="f-act"><span>Active</span><input type="checkbox" ${i.active !== false ? 'checked' : ''} data-act="insSet" data-id="${i.id}" data-f="active"></label>
+          <label class="f-act"><span>Fills the form</span><input type="checkbox" ${!i.noForm ? 'checked' : ''} data-act="insSet" data-id="${i.id}" data-f="form" title="Uncheck for people who don't fill out the availability form"></label>
           ${titles.length ? `<div class="f-teach"><span>Teaches ${t.length ? '' : '<em>(automatic, from past classes)</em>'}</span><div class="tchips">${titles.map((x) => { const on = t.length ? t.includes(x) : (derived.length ? derived.includes(x) : /lagree burn/i.test(x)); return `<button class="tchip${on ? ' on' : ''}${t.length ? '' : ' auto'}" data-act="teachToggle" data-id="${i.id}" data-v="${esc(x)}">${esc(x)}</button>`; }).join('')}</div></div>` : ''}
           <button class="x" data-act="delIns" data-v="${i.id}" aria-label="Remove ${esc(i.name)}">×</button>
         </div>`; }).join('') || '<p class="muted">No instructors yet. Import the Eversports activity export or add one.</p>'}</div>
@@ -4584,6 +4586,7 @@ function createAvailabilityForm() {
       const M = ui.schedMonth; const r = LLS.propose(state, M);
       save(); render(); toast(`${r.freed} class${r.freed === 1 ? '' : 'es'} got someone who isn't away${r.unfilled ? `; ${r.unfilled} still open (red, dashed)` : ''}.`, 6000);
     },
+    noForm: (el) => { const i = state.settings.instructors.find((x) => x.id === el.dataset.id); if (!i) return; i.noForm = true; state.settings.updatedAt = Date.now(); save(); render(); toast(`${i.name} won't be asked for the form any more (Settings → Instructors: "Fills the form").`, 5000); },
     clearIns: () => { if (confirm('Remove all instructors from ' + mName(ui.schedMonth, true) + '? Classes stay.')) { LLS.clearInstructors(state, ui.schedMonth); save(); render(); } },
     resetPlan: () => { if (confirm('Go back to the standard week for ' + mName(ui.schedMonth, true) + '? All changes and instructors for this month are removed.')) { LLS.resetPlan(state, ui.schedMonth); save(); render(); } },
     formScript: () => {
@@ -4791,6 +4794,7 @@ function createAvailabilityForm() {
       if (f === 'rate') i.rate = Math.round(parseFloat(el.value.replace(/\./g, '').replace(',', '.')) * 100) || 0;
       else if (f === 'bankNames') i.bankNames = el.value.split(',').map((s) => s.trim()).filter(Boolean);
       else if (f === 'active') i.active = el.checked;
+      else if (f === 'form') i.noForm = !el.checked;
       else if (f === 'teaches') i.teaches = [...el.selectedOptions].map((o) => o.value);
       else if (f === 'paidFrom') i.paidFrom = el.value || null;
       else i[f] = el.value;
