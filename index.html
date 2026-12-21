@@ -433,6 +433,7 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .gc.open { border-style: dashed; border-color: var(--neg); border-left-style: solid; }
 .gc.open b { color: var(--neg); font-style: italic; font-weight: 500; }
 .gc.conf { box-shadow: 0 0 0 2px var(--warn); }
+.gc.away { box-shadow: 0 0 0 2px var(--neg); } .gc.away b { color: var(--neg); }
 .gc.ev { background: var(--surface); border-left-style: double; border-left-width: 5px; }
 .gc.ev b { color: var(--accent); }
 .gc:hover { filter: brightness(.97); }
@@ -858,7 +859,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.8';
+  const APP_VERSION = '1.9.9';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -2457,21 +2458,34 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 
   // ---------- Google Form answers ----------
   function parseDates(text, month) {
-    const out = new Set(); const y = +month.slice(0, 4);
-    const iso = (d, m, yy) => `${yy || y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    for (const part of String(text || '').split(/[,;\n]+/)) {
+    // understands: 3.1 · 3.1.2027 · 3/1 · 20.-24.1 · 6.1 - 8.1 · 6-8.1 · 6 Jan · 6th January · Jan 6 · 6.-8. Jänner · 6 to 8 Feb · 6 bis 8.2
+    const out = new Set(); const y = +month.slice(0, 4), mm = +month.slice(5, 7);
+    const MON = { jan: 1, jän: 1, jaen: 1, feb: 2, mar: 3, mär: 3, maer: 3, apr: 4, may: 5, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, dez: 12 };
+    const monOf = (w) => { const k = String(w || '').toLowerCase().slice(0, 3); return MON[k] || MON[String(w || '').toLowerCase().slice(0, 4)] || 0; };
+    // a month far after the form's month means last year (e.g. 24.12 on the January form)
+    const iso = (d, m, yy) => `${yy || (m - mm > 6 ? y - 1 : mm - m > 6 ? y + 1 : y)}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const ok = (d, m) => d >= 1 && d <= 31 && m >= 1 && m <= 12;
+    const range = (d1, m1, d2, m2, yy) => { if (!ok(d1, m1) || !ok(d2, m2)) return; let d = new Date(iso(d1, m1, yy) + 'T12:00:00'); const e = new Date(iso(d2, m2, yy) + 'T12:00:00'); for (let i = 0; d <= e && i < 62; i++) { out.add(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + 864e5); } };
+    let t = String(text || '').toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/\s+(bis|to|till|until)\s+/g, '-').replace(/[–—]/g, '-');
+    for (const part of t.split(/[,;\n&+]+|\s+(?:and|und)\s+/)) {
       const p = part.trim(); if (!p) continue;
-      const r = p.match(/^(\d{1,2})\.?(?:(\d{1,2})\.)?\s*[-–bis]+\s*(\d{1,2})\.(\d{1,2})\.?(\d{4})?/i);
-      if (r) {
-        const m2 = +r[4], m1 = r[2] ? +r[2] : m2; const yy = r[5] ? +r[5] : y;
-        let d = new Date(iso(+r[1], m1, yy) + 'T12:00:00'); const e = new Date(iso(+r[3], m2, yy) + 'T12:00:00');
-        for (let i = 0; d <= e && i < 62; i++) { out.add(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + 864e5); }
-        continue;
-      }
-      const s = p.match(/^(\d{1,2})\.(\d{1,2})\.?(\d{4})?/);
-      if (s) out.add(iso(+s[1], +s[2], s[3] ? +s[3] : y));
+      let r;
+      // full dates on both sides: 06.01.2027 - 08.01.2027
+      if ((r = p.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})\s*-\s*(\d{1,2})[./](\d{1,2})[./](\d{4})/))) { range(+r[1], +r[2], +r[4], +r[5], +r[3]); continue; }
+      // numeric range: 20.-24.1 · 6.1-8.1 · 6-8.1 · 6/1-8/1
+      if ((r = p.match(/^(\d{1,2})[./]?(?:(\d{1,2})[./]?)?\s*-\s*(\d{1,2})[./](\d{1,2})[./]?(\d{4})?/))) { const m2 = +r[4]; range(+r[1], r[2] ? +r[2] : m2, +r[3], m2, r[5] ? +r[5] : y); continue; }
+      // range with a month name: 6-8 jan · 6.-8. jänner · jan 6-8
+      if ((r = p.match(/^(\d{1,2})\.?\s*-\s*(\d{1,2})\.?\s*([a-zäö]+)/)) && monOf(r[3])) { range(+r[1], monOf(r[3]), +r[2], monOf(r[3])); continue; }
+      if ((r = p.match(/^([a-zäö]+)\.?\s*(\d{1,2})\s*-\s*(\d{1,2})/)) && monOf(r[1])) { range(+r[2], monOf(r[1]), +r[3], monOf(r[1])); continue; }
+      // single dates: 3.1 · 3/1 · 3.1.2027 · 6 jan · jan 6
+      if ((r = p.match(/^(\d{1,2})[./](\d{1,2})[./]?(\d{4})?/)) && ok(+r[1], +r[2])) { out.add(iso(+r[1], +r[2], r[3] ? +r[3] : y)); continue; }
+      if ((r = p.match(/^(\d{1,2})\.?\s*([a-zäö]+)/)) && monOf(r[2])) { out.add(iso(+r[1], monOf(r[2]))); continue; }
+      if ((r = p.match(/^([a-zäö]+)\.?\s*(\d{1,2})\b/)) && monOf(r[1])) { out.add(iso(+r[2], monOf(r[1]))); continue; }
+      // a bare day number counts for the form's month: "3" or "3-5"
+      if ((r = p.match(/^(\d{1,2})\.?\s*-\s*(\d{1,2})\.?$/))) { range(+r[1], mm, +r[2], mm); continue; }
+      if ((r = p.match(/^(\d{1,2})\.?$/))) { if (ok(+r[1], mm)) out.add(iso(+r[1], mm)); continue; }
     }
-    return [...out];
+    return [...out].sort();
   }
   function dayOfHeader(h) {
     const g = h.match(/\[([^\]]+)\]\s*$/);
@@ -2589,6 +2603,9 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
     const bump = (o, k) => (o[k] = (o[k] || 0) + 1);
     const pri = { unpaid: 0, excluded: 1, unknown: 1, paid: 2 };
     const list = liveClasses(p).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : mins(a.start) - mins(b.start)));
+    const awayOn = (id, date) => !!(avail[id] && (avail[id].away || []).includes(date));
+    let freed = 0;
+    for (const c of list) if (c.manual && c.ins && c.src !== 'ev' && awayOn(c.ins, c.date)) { c.ins = ''; c.manual = false; freed++; }
     for (const c of list) if (c.manual && c.ins) { bump(perWeek, c.ins + weekKey(c.date)); bump(perDay, c.ins + c.date); (busy[c.ins + c.date] = busy[c.ins + c.date] || []).push(c); }
     let unfilled = 0, total = 0;
     for (const c of list) {
@@ -2615,7 +2632,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
       else { c.ins = ''; unfilled++; }
     }
     touch(p);
-    return { unfilled, total };
+    return { unfilled, total, freed };
   }
   function clearInstructors(state, month) { const p = getPlan(state, month); if (!p) return; for (const c of Object.values(p.classes)) if (c.src !== 'ev') { c.ins = ''; c.manual = false; } touch(p); }
 
@@ -2684,7 +2701,7 @@ function createAvailabilityForm() {
 `;
   }
 
-  G.LLS = { usualHolder, norm, DAYS, ROOMS, WINDOWS, GRID, windowOf, weekday, weekKey, datesOf, hhmm, mins, overlaps, classTypes, roomOf, kindOf, guessRoom, rooms, slotsFromClasses, getPlan, ensurePlan, resetPlan, liveClasses, updateClass, addClass, deleteClass, parseAvailability, importAvailability, isAvailable, teachesOf, canTeach, propose, clearInstructors, planWeeks, formScript, matchInstructor, upgradePlan, fallbackOf, coveredUntil, repairPlans };
+  G.LLS = { parseDates, usualHolder, norm, DAYS, ROOMS, WINDOWS, GRID, windowOf, weekday, weekKey, datesOf, hhmm, mins, overlaps, classTypes, roomOf, kindOf, guessRoom, rooms, slotsFromClasses, getPlan, ensurePlan, resetPlan, liveClasses, updateClass, addClass, deleteClass, parseAvailability, importAvailability, isAvailable, teachesOf, canTeach, propose, clearInstructors, planWeeks, formScript, matchInstructor, upgradePlan, fallbackOf, coveredUntil, repairPlans };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -3830,13 +3847,16 @@ function createAvailabilityForm() {
     const missing = team.filter((i) => !av.some((a) => a.ins === i.id) && i.status !== 'excluded');
     const monthCls = LLS.liveClasses(LLS.ensurePlan(state, M)).filter((c) => LLS.kindOf(state, c.title) !== 'rental');
     const open = monthCls.filter((c) => !c.ins).length;
+    const avAll = {}; for (const a of LL.live(state.avail)) avAll[a.month + '|' + a.ins] = a;
+    const isAway = (c) => !!(c.ins && avAll[LL.mk(c.date) + '|' + c.ins] && (avAll[LL.mk(c.date) + '|' + c.ins].away || []).includes(c.date));
+    const awayMonth = monthCls.filter(isAway);
     const conflict = new Set();
     for (const d of dates) {
       const list = [...all.filter((c) => c.date === d).map((c) => ({ k: c.id, start: c.start, end: c.end, room: c.room })), ...evs.filter((e) => e.date === d && e.start && e.room).map((e) => ({ k: 'e' + e.ev.id + d, start: e.start, end: e.end, room: e.room }))];
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (list[i].room === list[j].room && LLS.overlaps(list[i], list[j])) { conflict.add(list[i].k); conflict.add(list[j].k); }
     }
     const isRental = (c) => LLS.kindOf(state, c.title) === 'rental';
-    const cell = (c) => `<button class="gc ${roomCls(c.room)}${!c.ins ? ' open' : ''}${conflict.has(c.id) ? ' conf' : ''}" data-act="editClass" data-id="${c.id}" data-m="${LL.mk(c.date)}"><span class="gn">${esc(c.title)}</span><b>${c.ins ? esc(insName(c.ins)) : 'open'}</b></button>`;
+    const cell = (c) => `<button class="gc ${roomCls(c.room)}${!c.ins ? ' open' : ''}${conflict.has(c.id) ? ' conf' : ''}${isAway(c) ? ' away' : ''}" data-act="editClass" data-id="${c.id}" data-m="${LL.mk(c.date)}"${isAway(c) ? ` title="${esc(insName(c.ins))} is away this day"` : ''}><span class="gn">${esc(c.title)}</span><b>${c.ins ? esc(insName(c.ins)) + (isAway(c) ? ' · away!' : '') : 'open'}</b></button>`;
     const evCell = (e) => `<button class="gc ev${e.ev.internal ? ' int' : ''}${conflict.has('e' + e.ev.id + e.date) ? ' conf' : ''}" data-act="editEvent" data-id="${e.ev.id}"><span class="gn">${e.ev.internal ? 'Internal event' : 'Event'}${e.start ? ' · ' + e.start + (e.end ? '–' + e.end : '') : ''}</span><b>${esc(e.ev.title)}</b></button>`;
     // room rentals: a blocker over their whole time
     const blocks = [
@@ -3909,8 +3929,11 @@ function createAvailabilityForm() {
         </div></details></div></div>
       <div class="weeknav"><button class="btn sm" data-act="schedWeek" data-d="-7" aria-label="Previous week" ${W <= wFirst ? 'disabled' : ''}>‹</button><b>${+dates[0].slice(8, 10)}.${+dates[0].slice(5, 7)}. – ${+dates[6].slice(8, 10)}.${+dates[6].slice(5, 7)}.${dates[6].slice(0, 4)}</b><button class="btn sm" data-act="schedWeek" data-d="7" ${W >= wLast ? 'disabled' : ''} aria-label="Next week">›</button>
         <span class="chips">${months.map((m) => `<button class="chip${mons.includes(m) ? ' on' : ''}" data-act="schedMonth" data-v="${m}">${mName(m)}</button>`).join('')}</span></div>
-      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
-      ${av.length && open ? `<p><button class="btn sm primary" data-act="propose">Fill open classes from these answers</button></p>` : ''}
+      <p class="muted small">${covered ? 'From Eversports (real classes). ' : 'Standard week, planned. '}${open ? `<span class="negc">${open} classes in ${mName(M)} without instructor.</span> ` : ''}${awayMonth.length ? `<span class="negc">${awayMonth.length} class${awayMonth.length === 1 ? '' : 'es'} with someone who is away that day (${[...new Set(awayMonth.map((c) => insName(c.ins)))].map(esc).join(', ')}).</span> ` : ''}${av.length ? `Availability for ${mName(M)} from <b>${av.map((x) => esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')).join(', ')}</b>${missing.length ? `; still missing: ${missing.map((i) => esc(i.name)).join(', ')}` : ''}.` : ''}</p>
+      ${av.length && (open || awayMonth.length) ? `<p><button class="btn sm primary" data-act="propose">Fill open classes from these answers</button></p>` : ''}
+      ${(() => { const inM = (x) => (x.away || []).filter((d) => LL.mk(d) === M).sort();
+        const runs = (ds) => { const out = []; for (const d of ds) { const l = out[out.length - 1]; if (l && (new Date(d) - new Date(l[1])) === 864e5) l[1] = d; else out.push([d, d]); } return out.map(([a, b]) => (a === b ? `${+a.slice(8, 10)}.${+a.slice(5, 7)}.` : `${+a.slice(8, 10)}.–${+b.slice(8, 10)}.${+b.slice(5, 7)}.`)).join(', '); };
+        const aw = av.filter((x) => inM(x).length); return aw.length ? `<p class="small muted">Away in ${mName(M)}: ${aw.map((x) => `<b>${esc((state.settings.instructors.find((i) => i.id === x.ins) || {}).name || '?')}</b> ${runs(inM(x))}`).join(' · ')}</p>` : ''; })()}
       <div class="legend"><span><i class="sw r1"></i>${esc(LLS.rooms(state)[0].replace(/^The /, ''))}</span><span><i class="sw r2"></i>${esc((LLS.rooms(state)[1] || '').replace(/^The /, ''))}</span><span><i class="sw open-sw"></i>no instructor</span><span><i class="sw pub-sw"></i>event</span></div>
       ${grid}
     </div>`;
@@ -3933,7 +3956,8 @@ function createAvailabilityForm() {
     const team = state.settings.instructors.filter((i) => !i.deleted && i.active !== false);
     const probe = { start: c ? c.start : '07:40', title: c ? c.title : 'Lagree Burn' };
     const ok = team.filter((i) => LLS.isAvailable(av[i.id], d, probe) && LLS.canTeach(state, i, probe.title));
-    const rest = team.filter((i) => !ok.includes(i));
+    const awayP = team.filter((i) => av[i.id] && (av[i.id].away || []).includes(d));
+    const rest = team.filter((i) => !ok.includes(i) && !awayP.includes(i));
     const cur = c ? c.ins : '';
     const wd = DAYS_LONG[LLS.weekday(d)];
     return `<h2>${isNew ? 'Add a class' : 'Edit class · ' + dShort(d)}</h2>
@@ -3947,7 +3971,8 @@ function createAvailabilityForm() {
       })()}
       <div class="row gap"><label class="fld grow">Start<input class="in" id="ceStart" value="${c ? c.start : ''}" placeholder="07:40" inputmode="numeric"></label><label class="fld grow">End<input class="in" id="ceEnd" value="${c ? c.end || '' : ''}" placeholder="08:30" inputmode="numeric"></label></div>
       <label class="fld">Room<select class="in" id="ceRoom">${LLS.rooms(state).map((r) => `<option${(c ? c.room : LLS.rooms(state)[0]) === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
-      <label class="fld">Instructor<select class="in" id="ceIns"><option value="">— no instructor yet —</option>${ok.length ? `<optgroup label="Available & teaches this">${ok.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}${i.status === 'unpaid' ? ' (unpaid)' : ''}</option>`).join('')}</optgroup>` : ''}<optgroup label="${ok.length ? 'Others' : 'Team'}">${rest.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup></select></label>
+      <label class="fld">Instructor<select class="in" id="ceIns"><option value="">— no instructor yet —</option>${ok.length ? `<optgroup label="Available & teaches this">${ok.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}${i.status === 'unpaid' ? ' (unpaid)' : ''}</option>`).join('')}</optgroup>` : ''}<optgroup label="${ok.length ? 'Others' : 'Team'}">${rest.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>${awayP.length ? `<optgroup label="Away this day">${awayP.map((i) => `<option value="${i.id}"${cur === i.id ? ' selected' : ''}>${esc(i.name)} (away)</option>`).join('')}</optgroup>` : ''}</select></label>
+      ${c && c.ins && awayP.some((i) => i.id === c.ins) ? `<p class="small negc">${esc((team.find((i) => i.id === c.ins) || {}).name || '')} said they are away on ${dShort(d)} Pick someone else (or change it in Eversports if the class comes from there).</p>` : ''}
       ${isNew || c.slot ? `<fieldset class="scope"><legend>Change applies to</legend>
         <label><input type="radio" name="ceScope" value="once" checked> ${isNew ? 'Only this day' : 'Only ' + dShort(d)}</label>
         <label><input type="radio" name="ceScope" value="weekly"> ${isNew ? 'Every week on this weekday' : 'Every ' + wd + ' from ' + dShort(d) + ' on'}</label></fieldset>` : ''}
@@ -4529,7 +4554,7 @@ function createAvailabilityForm() {
       const M = ui.schedMonth; const av = LL.live(state.avail).filter((a) => a.month === M).length;
       if (!av && !confirm(`No availability answers for ${mName(M, true)} yet. Put everyone on their usual slots in the open classes? (You can remove them again under More.)`)) return;
       const r = LLS.propose(state, M, { assumeAll: !av });
-      save(); render(); toast(`${r.total - r.unfilled} of ${r.total} classes in ${mName(M, true)} have an instructor${r.unfilled ? `, ${r.unfilled} still open (red)` : ''}.`, 6000);
+      save(); render(); toast(`${r.total - r.unfilled} of ${r.total} classes in ${mName(M, true)} have an instructor${r.unfilled ? `, ${r.unfilled} still open (red)` : ''}.${r.freed ? ` ${r.freed} class${r.freed === 1 ? '' : 'es'} had someone who is away that day and got a new instructor.` : ''}`, 6000);
     },
     clearIns: () => { if (confirm('Remove all instructors from ' + mName(ui.schedMonth, true) + '? Classes stay.')) { LLS.clearInstructors(state, ui.schedMonth); save(); render(); } },
     resetPlan: () => { if (confirm('Go back to the standard week for ' + mName(ui.schedMonth, true) + '? All changes and instructors for this month are removed.')) { LLS.resetPlan(state, ui.schedMonth); save(); render(); } },
