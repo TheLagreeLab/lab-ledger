@@ -449,6 +449,29 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 /* events calendar */
 .sw.pub-sw { background: var(--ev-pub); } .sw.int-sw { background: var(--ev-int); } .sw.rent-sw { background: var(--ev-rent); }
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+:root { --room3: #5E7A3C; } :root[data-theme="dark"] { --room3: #A3C27F; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --room3: #A3C27F; } }
+.sw.rc1 { background: var(--room1); } .sw.rc2 { background: var(--room2); } .sw.rc3 { background: var(--room3); } .sw.rcint { background: none; border: 1.5px dashed var(--muted); box-sizing: border-box; }
+.gcal { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.gch { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.gch div { font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); text-align: center; padding: 6px 0; }
+.gwk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: 24px repeat(var(--lanes), 22px) minmax(10px, 1fr); min-height: 96px; column-gap: 0; row-gap: 2px; border-top: 1px solid var(--line); }
+.gday { grid-row: 1 / -1; border-left: 1px solid var(--line); padding: 3px 6px; cursor: pointer; min-width: 0; }
+.gday:first-child { border-left: 0; } .gday:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.gday.out { background: color-mix(in srgb, var(--ink) 2.5%, transparent); cursor: default; } .gday.out .gdn { opacity: .4; }
+.gdn { font: 600 12px var(--sans); color: var(--ink2); display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 11px; }
+.gday.today .gdn { background: var(--accent); color: var(--accent-ink, #fff); }
+.gbar, .gdot { position: relative; z-index: 1; min-width: 0; margin: 0 4px; border: 0; cursor: pointer; text-align: left; font: 500 11.5px/20px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 7px; border-radius: 5px; }
+.gbar { color: #fff; background: var(--room3); }
+.gbar.rc1 { background: var(--room1); } .gbar.rc2 { background: var(--room2); }
+.gbar.cl { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; } .gbar.cr { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.gbar.int { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--room3); } .gbar.int.rc1 { box-shadow: inset 0 0 0 1.5px var(--room1); } .gbar.int.rc2 { box-shadow: inset 0 0 0 1.5px var(--room2); }
+.gdot { background: none; color: var(--ink); padding-left: 3px; } .gdot:hover, .gbar:hover { filter: brightness(1.08); } .gdot:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.gdot.int { font-style: italic; color: var(--ink2); }
+.gt { font-weight: 600; opacity: .85; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--room3); margin-right: 4px; vertical-align: 1px; } .dot.rc1 { background: var(--room1); } .dot.rc2 { background: var(--room2); }
+:root[data-theme="dark"] .gbar:not(.int) { color: #1B1B1B; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gbar:not(.int) { color: #1B1B1B; } }
+.choose2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .choice { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; } .choice:hover { border-color: var(--accent); } .choice b { font-size: 15px; }
+@media (max-width: 520px) { .choose2 { grid-template-columns: 1fr; } }
 .cdh { font: 600 11.5px var(--sans); color: var(--muted); text-align: center; padding: 2px 0; }
 .cd { min-height: 78px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; background: var(--surface); }
 .cd.out { border: 0; background: none; }
@@ -464,6 +487,11 @@ table.sg { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 @media (max-width: 760px) {
   .cd { min-height: 44px; padding: 3px; gap: 2px; align-items: center; }
   .cd .ce { font-size: 0; height: 6px; padding: 0; border-radius: 3px; }
+  .gwk { grid-template-rows: 22px repeat(var(--lanes), 6px) minmax(6px, 1fr); min-height: 52px; row-gap: 2px; }
+  .gday { padding: 2px; text-align: center; } .gdn { font-size: 11px; min-width: 20px; height: 20px; }
+  .gbar, .gdot { font-size: 0; line-height: 0; padding: 0; height: 6px; margin: 0 2px; border-radius: 3px; }
+  .gdot { background: var(--room3); } .gdot.rc1 { background: var(--room1); } .gdot.rc2 { background: var(--room2); } .gdot .dot, .gdot .gt { display: none; }
+  .gbar.cl { margin-left: 0; } .gbar.cr { margin-right: 0; }
   .callist { display: block; }
 }
 /* growth */
@@ -829,7 +857,7 @@ table.bgt { margin-top: 6px; } .bgt td { padding: 4px 6px; }
 /* Lab Ledger — data model, import merge, categories, monthly aggregation. No DOM. */
 (function (G) {
   'use strict';
-  const APP_VERSION = '1.9.1';
+  const APP_VERSION = '1.9.2';
   const SCHEMA = 1;
 
   // ---------- categories ----------
@@ -3921,14 +3949,14 @@ function createAvailabilityForm() {
     const avgRate = R.hours ? R.booked / R.hours : P.std;
     const hrsOpen = R.open ? Math.ceil(R.open / Math.max(1, P.std) * 2) / 2 : 0;
     const evOpen = R.open ? Math.ceil(R.open / Math.max(1, Math.round(3 * P.std))) : 0;
-    const cafeT = LL.live(state.tenants).filter((x) => !x.writtenOff && (!x.endDate || x.endDate >= EM + '-01') && x.from && x.from <= LLS.datesOf(EM).slice(-1)[0]);
+    const cafeT = LL.live(state.tenants).filter((x) => !x.writtenOff && x.payFrom && (!x.endDate || x.endDate >= EM + '-01') && x.from && x.from <= LLS.datesOf(EM).slice(-1)[0]);
     const cafeIn = cafeT.reduce((a, x) => a + LL.tenantDue(x, EM), 0);
     const br = LL.live(state.tenants).find((x) => /brunos/i.test(x.name)), brSt = br ? LL.tenantStatus(state, br, today()) : null;
     const row = (x) => `<button class="omrow" data-act="${x.kind === 'booking' ? 'editBooking' : 'editEvent'}" data-id="${x.kind === 'booking' ? x.b.id : x.e.id}"><span><b>${dShort(x.date)}</b> · ${esc(x.who)}<br><span class="small muted">${x.kind === 'booking' ? `${x.b.start || ''}${x.b.end ? '–' + x.b.end : ''} · ` : ''}${x.hours ? nfh.format(x.hours) + ' h · ' : ''}${btLabel(x.type)}${x.paid ? ' · <span class="okc">paid</span>' : ''}</span></span><span class="b ${x.type === 'own' ? 'muted' : ''}">${x.type === 'own' ? '—' : eur(x.value)}</span></button>`;
     return `<div class="card" data-box="room">
       <div class="row between wrap"><h2>Movement Room · ${mName(EM, true)}${help('Everything booked in the Movement Room this month against the target (its share of the rent). Log a rental as soon as it is booked, not when it is paid: then you see early how much is still open. Prices come from the price list (Settings → Room rental), unless you set a special price. Our own events block the room but do not count as rent.')}</h2>
-        <div class="row gap wrap"><div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div><button class="btn sm primary" data-act="newBooking">+ Booking</button></div></div>
-      <div class="kpis"><div><b>${eur(R.target)}</b><span>target (room's share of the rent)</span></div><div><b class="${R.booked >= R.target ? 'okc' : ''}">${eur(R.booked)}</b><span>booked · ${nfh.format(R.hours)} h</span></div><div><b class="${R.open ? 'negc' : 'okc'}">${R.open ? eur(R.open) : '✓'}</b><span>${R.open ? `still open ≈ ${evOpen} event${evOpen === 1 ? '' : 's'} (3 h) or ${String(hrsOpen).replace('.', ',')} h` : 'target reached'}</span></div><div><b>${eur(avgRate)}</b><span>average per booked hour</span></div></div>
+        <div class="row gap wrap"><div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div><button class="btn sm primary" data-act="newEntry">+ New</button></div></div>
+      <div class="kpis"><div><b>${eur(R.target)}</b><span>target (room's share of the rent)</span></div><div><b class="${R.booked >= R.target ? 'okc' : ''}">${eur(R.booked)}</b><span>booked · ${nfh.format(R.hours)} h</span></div><div><b class="${R.open ? 'negc' : 'okc'}">${!R.target ? '—' : R.open ? eur(R.open) : '✓'}</b><span>${!R.target ? 'set the target and prices in Settings → Room rental' : R.open ? `still open ≈ ${evOpen} event${evOpen === 1 ? '' : 's'} (3 h) or ${String(hrsOpen).replace('.', ',')} h` : 'target reached'}</span></div><div><b>${eur(avgRate)}</b><span>average per booked hour</span></div></div>
       <div class="meter"><span style="width:${pct}%"></span></div>
       ${R.items.length ? R.items.map(row).join('') : '<p class="muted small">Nothing booked yet this month.</p>'}
       <p class="muted small mt">Price list: one-off ${eur(P.std)}/h (weekends min. ${String(P.weekendMin).replace('.', ',')} h, weekdays min. ${String(P.minHours).replace('.', ',')} h) · weekly regulars ${eur(P.regular)}/h · half day ${eur(P.half)} · full day ${eur(P.full)}. <button class="linkish inline" data-act="page" data-v="settings">Change</button></p>
@@ -3956,6 +3984,50 @@ function createAvailabilityForm() {
     return h || +b.price ? `= <b>${eur(v)}</b>${h ? ` for ${nfh.format(h)} h${+b.price ? '' : ' (price list)'}` : ''}` : '<span class="muted">Enter the times to see the price.</span>';
   }
   function readBooking() { return { renter: $('#bkWho').value.trim(), type: $('#bkType').value, date: $('#bkDate').value, start: $('#bkStart').value, end: $('#bkEnd').value, price: money($('#bkPrice').value), paid: $('#bkPaid').checked, note: $('#bkNote').value.trim() }; }
+  // ---------- calendar (month view, like Google Calendar: multi-day entries as one bar, colour = room) ----------
+  const roomClass = (room) => (/lagree/i.test(room || '') ? 'rc1' : /movement/i.test(room || '') ? 'rc2' : 'rc3');
+  function calendarItems(M) {
+    const ds = LLS.datesOf(M), m0 = ds[0], m1 = ds[ds.length - 1], out = [];
+    for (const e of LL.live(state.events)) {
+      if (e.kind === 'rental') { for (const d of e.dates || []) if (d >= m0 && d <= m1) out.push({ id: e.id, act: 'editEvent', title: e.title, from: d, to: d, start: e.start, end: e.end, rc: roomClass(e.room || 'Movement'), int: false }); continue; }
+      const days = evDays(e); if (!days.length) continue;
+      const from = days[0], to = days[days.length - 1]; if (to < m0 || from > m1) continue;
+      out.push({ id: e.id, act: 'editEvent', title: e.title, from, to, start: e.start, end: e.end, rc: roomClass(e.room), int: !!e.internal });
+    }
+    for (const b of LL.live(state.bookings)) if (b.date >= m0 && b.date <= m1) out.push({ id: b.id, act: 'editBooking', title: b.renter || 'Room rental', from: b.date, to: b.date, start: b.start, end: b.end, rc: 'rc2', int: b.type === 'own' });
+    return out;
+  }
+  function calWeeks(M, items, t) {
+    const ds = LLS.datesOf(M), lead = LLS.weekday(ds[0]);
+    const addD = (d, n) => new Date(new Date(d + 'T12:00:00').getTime() + n * 864e5).toISOString().slice(0, 10);
+    let wk = addD(ds[0], -lead), html = '';
+    while (wk <= ds[ds.length - 1]) {
+      const days = [...Array(7)].map((_, i) => addD(wk, i)), w0 = days[0], w6 = days[6];
+      // pieces of entries in this week; multi-day / all-day first, longest first, then by time
+      const ps = items.filter((x) => x.to >= w0 && x.from <= w6 && x.from <= ds[ds.length - 1] && x.to >= ds[0]).map((x) => {
+        const a = x.from < w0 ? w0 : x.from, b = x.to > w6 ? w6 : x.to, c0 = days.indexOf(a), c1 = days.indexOf(b);
+        return { x, c0, span: c1 - c0 + 1, bar: x.to > x.from || !x.start, contL: x.from < w0, contR: x.to > w6 };
+      }).sort((p, q) => (q.bar - p.bar) || (q.span - p.span) || (p.c0 - q.c0) || ((p.x.start || '') < (q.x.start || '') ? -1 : 1));
+      const lanes = [];
+      for (const p of ps) { let l = 0; while ((lanes[l] || []).some((o) => p.c0 < o.c0 + o.span && o.c0 < p.c0 + p.span)) l++; (lanes[l] = lanes[l] || []).push(p); p.lane = l; }
+      const nl = Math.max(lanes.length, 1);
+      html += `<div class="gwk" style="--lanes:${nl}">` + days.map((d, i) => { const inM = LL.mk(d) === M; return `<div class="gday${inM ? '' : ' out'}${d === t ? ' today' : ''}" style="grid-column:${i + 1}" ${inM ? `data-act="newEntry" data-d="${d}" title="Add on ${dShort(d)}"` : ''}><span class="gdn">${+d.slice(8, 10)}</span></div>`; }).join('')
+        + ps.map((p) => { const x = p.x, tip = esc(`${x.title}${x.start ? ' · ' + x.start + (x.end ? '–' + x.end : '') : ''}${x.to > x.from ? ' · ' + dShort(x.from) + '–' + dShort(x.to) : ''}`);
+          return p.bar ? `<button class="gbar ${x.rc}${x.int ? ' int' : ''}${p.contL ? ' cl' : ''}${p.contR ? ' cr' : ''}" style="grid-column:${p.c0 + 1} / span ${p.span};grid-row:${p.lane + 2}" data-act="${x.act}" data-id="${x.id}" title="${tip}">${p.contL ? '‹ ' : ''}${x.start && !p.contL ? `<span class="gt">${x.start}</span> ` : ''}${esc(x.title)}</button>`
+            : `<button class="gdot ${x.rc}${x.int ? ' int' : ''}" style="grid-column:${p.c0 + 1};grid-row:${p.lane + 2}" data-act="${x.act}" data-id="${x.id}" title="${tip}"><i class="dot ${x.rc}"></i><span class="gt">${x.start}</span> ${esc(x.title)}</button>`; }).join('')
+        + '</div>';
+      wk = addD(wk, 7);
+    }
+    return html;
+  }
+  function entryChooser(d) {
+    return `<h2>Add${d ? ' on ' + dShort(d) : ''}</h2>
+      <div class="choose2">
+        <button class="choice" data-act="newEventOn" data-d="${d || ''}"><b>Our event</b><span class="small muted">Workshop, pop-up, certification, party, internal meeting. With budget, tickets and catering.</span></button>
+        <button class="choice" data-act="newBookingOn" data-d="${d || ''}"><b>Room rental</b><span class="small muted">Someone rents the Movement Room and pays us. Priced from the price list, counts for the room's target.</span></button>
+      </div>
+      <div class="row between mt"><span></span><button class="btn" data-act="closeModal">Cancel</button></div>`;
+  }
   function viewEvents() {
     const t = today();
     const evs = LL.live(state.events).filter((e) => e.kind !== 'rental').sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
@@ -3964,23 +4036,23 @@ function createAvailabilityForm() {
     const snap = LL.growthSnapshot(state, t);
     const dataIdeas = LL.eventIdeas(state, agg, snap);
     const mine = (state.settings.ideas || []).filter((i) => !i.deleted);
-    const evCard = (e) => `<button class="evrow" data-act="editEvent" data-id="${e.id}"><span class="evd"><b>${evRange(e)}</b><em>${e.date ? DAYS[LLS.weekday(e.date)] + (e.endDate && e.endDate > e.date ? '–' + DAYS[LLS.weekday(e.endDate)] : '') : ''}</em></span><span class="evb"><b>${esc(e.title)}</b><span class="muted small">${[e.start ? e.start + (e.end ? '–' + e.end : '') : '', e.room ? e.room.replace(/^The /, '') : '', e.internal ? 'internal' : 'public'].filter(Boolean).join(' · ')}</span>${e.notes ? `<span class="small">${esc(e.notes).slice(0, 160)}${e.notes.length > 160 ? '…' : ''}</span>` : ''}</span><span class="eva">${(() => { const r = LL.eventBudget(state, e, feeR()); return (r.sold ? `<span class="okc">${r.sold} sold · ${eur(r.revenue)}</span>` : '') + (r.tickets || r.costs || r.extra ? `<span class="${r.result < 0 ? 'neg' : 'pos'}">${r.result < 0 ? '' : '+'}${eur(r.result)}</span><span class="muted small">${e.date && e.date < today() ? 'planned' : 'expected'}</span>` : ''); })()}</span></button>`;
+    const evCard = (e) => `<button class="evrow" data-act="editEvent" data-id="${e.id}"><span class="evd"><b>${evRange(e)}</b><em>${e.date ? DAYS[LLS.weekday(e.date)] + (e.endDate && e.endDate > e.date ? '–' + DAYS[LLS.weekday(e.endDate)] : '') : ''}</em></span><span class="evb"><b><i class="dot ${roomClass(e.room)}"></i>${esc(e.title)}</b><span class="muted small">${[e.start ? e.start + (e.end ? '–' + e.end : '') : '', e.room ? e.room.replace(/^The /, '') : '', e.internal ? 'internal' : 'public'].filter(Boolean).join(' · ')}</span>${e.notes ? `<span class="small">${esc(e.notes).slice(0, 160)}${e.notes.length > 160 ? '…' : ''}</span>` : ''}</span><span class="eva">${(() => { const r = LL.eventBudget(state, e, feeR()); return (r.sold ? `<span class="okc">${r.sold} sold · ${eur(r.revenue)}</span>` : '') + (r.tickets || r.costs || r.extra ? `<span class="${r.result < 0 ? 'neg' : 'pos'}">${r.result < 0 ? '' : '+'}${eur(r.result)}</span><span class="muted small">${e.date && e.date < today() ? 'planned' : 'expected'}</span>` : ''); })()}</span></button>`;
     const months4 = [0, 1, 2, 3].map((i) => LL.addMonths(LL.mk(t), i));
     if (!months4.includes(ui.evMonth)) ui.evMonth = months4[0];
     const EM = ui.evMonth, first = EM + '-01', lead = LLS.weekday(first), nd = LLS.datesOf(EM).length;
-    const onDay = (d) => [...LL.live(state.events).flatMap((e) => (e.kind === 'rental' ? (e.dates || []).includes(d) : evDays(e).includes(d)) ? [e] : []), ...LL.live(state.bookings).filter((b) => b.date === d).map((b) => ({ id: b.id, booking: true, kind: b.type === 'own' ? 'event' : 'rental', internal: b.type === 'own', title: b.renter || 'Booking', start: b.start, end: b.end }))];
-    const calCells = [...Array(lead)].map(() => '<div class="cd out"></div>').join('') + LLS.datesOf(EM).map((d) => { const es = onDay(d); return `<div class="cd${d === t ? ' today' : ''}${es.length ? ' has' : ''}"><span class="cdn">${+d.slice(8, 10)}</span>${es.map((e) => `<button class="ce ${e.kind === 'rental' ? 'rent' : e.internal ? 'int' : 'pub'}" data-act="${e.booking ? 'editBooking' : 'editEvent'}" data-id="${e.id}" title="${esc(e.title)}">${esc(e.kind === 'rental' && !e.booking ? 'Rental' : e.title)}</button>`).join('')}</div>`; }).join('');
-    const monthList = LLS.datesOf(EM).flatMap((d) => onDay(d).map((e) => ({ d, e })));
+    const calItems = calendarItems(EM);
+    const calCells = calWeeks(EM, calItems, t);
+    const monthList = calItems.slice().sort((a, b) => (a.from + (a.start || '') < b.from + (b.start || '') ? -1 : 1));
     return `${roomCards(EM, months4)}
     <div class="card" data-box="calendar">
-      <div class="row between wrap"><h2>Calendar${help('Events and room rentals per month, up to 3 months ahead. Tap one to edit it.')}</h2>
-        <div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div></div>
-      <div class="legend"><span><i class="sw pub-sw"></i>Event</span><span><i class="sw int-sw"></i>Internal</span><span><i class="sw rent-sw"></i>Room rental</span></div>
-      <div class="cal"><div class="cdh">Mon</div><div class="cdh">Tue</div><div class="cdh">Wed</div><div class="cdh">Thu</div><div class="cdh">Fri</div><div class="cdh">Sat</div><div class="cdh">Sun</div>${calCells}</div>
-      <ul class="callist">${monthList.map(({ d, e }) => `<li><button class="linkish" data-act="${e.booking ? 'editBooking' : 'editEvent'}" data-id="${e.id}"><b>${dShort(d)}</b> ${esc(e.title)}${e.start ? ` · ${e.start}${e.end ? '–' + e.end : ''}` : ''}</button></li>`).join('') || '<li class="muted">Nothing this month.</li>'}</ul>
+      <div class="row between wrap"><h2>Calendar${help('Events and room rentals per month, up to 3 months ahead, coloured by room. Tap one to edit it, or tap an empty day to add something on that day. Room rentals you add here also count for the Movement Room target above.')}</h2>
+        <div class="row gap wrap"><button class="btn sm primary" data-act="newEntry">+ New</button><div class="weeknav"><button class="btn sm" data-act="evMonth" data-d="-1" ${EM === months4[0] ? 'disabled' : ''} aria-label="Previous month">‹</button><b>${mName(EM, true)}</b><button class="btn sm" data-act="evMonth" data-d="1" ${EM === months4[3] ? 'disabled' : ''} aria-label="Next month">›</button></div></div></div>
+      <div class="legend"><span><i class="sw rc1"></i>Lagree Room</span><span><i class="sw rc2"></i>Movement Room</span><span><i class="sw rc3"></i>Whole studio / other</span><span><i class="sw rcint"></i>internal (team only)</span></div>
+      <div class="gcal"><div class="gch">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<div>${x}</div>`).join('')}</div>${calCells}</div>
+      <ul class="callist">${monthList.map((x) => `<li><button class="linkish" data-act="${x.act}" data-id="${x.id}"><i class="dot ${x.rc}"></i><b>${x.to > x.from ? dShort(x.from) + '–' + dShort(x.to) : dShort(x.from)}</b> ${esc(x.title)}${x.start ? ` · ${x.start}${x.end ? '–' + x.end : ''}` : ''}</button></li>`).join('') || '<li class="muted">Nothing this month.</li>'}</ul>
     </div>
     <div class="card">
-      <div class="row between wrap"><h2>Upcoming events${help('Events show up in the Schedule so rooms don\'t get double-booked. Expected income and costs go into the forecast.')}</h2><button class="btn sm primary" data-act="newEvent">+ New event</button></div>
+      <div class="row between wrap"><h2>Upcoming events${help('Events show up in the Schedule so rooms don\'t get double-booked. Expected income and costs go into the forecast.')}</h2><button class="btn sm primary" data-act="newEntry">+ New</button></div>
       <div class="evlist">${up.map(evCard).join('') || '<p class="muted">Nothing planned yet.</p>'}</div>
       ${past.length ? `<details class="mt"><summary class="muted small">Past events (${past.length})</summary><div class="evlist">${past.reverse().map(evCard).join('')}</div></details>` : ''}
     </div>
@@ -4486,6 +4558,9 @@ function createAvailabilityForm() {
     },
     ignoreFound: (el) => { state.settings.evIgnore = [...(state.settings.evIgnore || []), el.dataset.v]; state.settings.updatedAt = Date.now(); save(); render(); },
     newEvent: () => openModal(eventEditor(null)),
+    newEntry: (el) => openModal(entryChooser(el.dataset.d || '')),
+    newEventOn: (el) => { openModal(eventEditor(null)); if (el.dataset.d && $('#evDate')) $('#evDate').value = el.dataset.d; },
+    newBookingOn: (el) => openModal(bookingEditor(null, el.dataset.d || (ui.evMonth && ui.evMonth > LL.mk(today()) ? ui.evMonth + '-01' : today()))),
     editEvent: (el) => { const e = state.events[el.dataset.id]; if (e) openModal(eventEditor(e)); },
     planIdea: (el) => openModal(eventEditor(null, { title: el.dataset.v, notes: el.dataset.why || '' })),
     saveEvent: (el) => {
